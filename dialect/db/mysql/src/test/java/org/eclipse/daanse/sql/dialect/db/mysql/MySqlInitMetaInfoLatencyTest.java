@@ -22,13 +22,16 @@ import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * {@code createMetaInfo} vs lightweight dialect-init read latency on MySQL 8.
+ * {@code createMetaInfo} vs lightweight dialect-init read latency on MySQL 8. A measurement, not a check: it starts a
+ * container of its own and only prints, so it runs on request alone, with {@code -Dlatency=true}.
  */
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 @Testcontainers
 class MySqlInitMetaInfoLatencyTest {
 
