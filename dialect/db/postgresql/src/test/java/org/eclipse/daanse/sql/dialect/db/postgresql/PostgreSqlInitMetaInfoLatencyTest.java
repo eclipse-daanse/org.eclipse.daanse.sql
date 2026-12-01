@@ -28,9 +28,10 @@ import org.testcontainers.containers.wait.strategy.Wait;
 
 /**
  * {@code createMetaInfo} vs lightweight dialect-init read latency on PostgreSQL
- * 15.
+ * 15. A measurement, not a check: it starts a container of its own and only
+ * prints, so it runs on request alone, with {@code -Dlatency=true}.
  */
-@EnabledIfSystemProperty(named = "integration.docker", matches = "true")
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 class PostgreSqlInitMetaInfoLatencyTest {
 
     private static final String DATABASE = "bench";

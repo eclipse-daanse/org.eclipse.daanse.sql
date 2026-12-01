@@ -22,13 +22,16 @@ import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
 /**
  * {@code createMetaInfo} vs lightweight dialect-init read latency on MariaDB
- * 10.11.
+ * 10.11. A measurement, not a check: it starts a container of its own and only
+ * prints, so it runs on request alone, with {@code -Dlatency=true}.
  */
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 class MariaDBInitMetaInfoLatencyTest {
 
     private static final String DATABASE = "bench";

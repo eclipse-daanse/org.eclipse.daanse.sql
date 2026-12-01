@@ -19,7 +19,13 @@ import javax.sql.DataSource;
 import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+/**
+ * How fast {@code DialectInitData.fromDataSource} reads an H2 in memory. A measurement with a bound of time, which a
+ * busy machine may miss, so it runs on request alone, with {@code -Dlatency=true}.
+ */
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 class DialectInitDataLatencyTest {
 
     @Test
