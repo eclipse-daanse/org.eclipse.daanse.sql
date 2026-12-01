@@ -20,14 +20,17 @@ import javax.sql.DataSource;
 import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.containers.MSSQLServerContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * {@code createMetaInfo} vs lightweight dialect-init read latency on SQL Server
- * 2022.
+ * 2022. A measurement, not a check: it starts a container of its own and only
+ * prints, so it runs on request alone, with {@code -Dlatency=true}.
  */
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 @Testcontainers
 class MicrosoftSqlServerInitMetaInfoLatencyTest {
 
