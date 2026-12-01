@@ -56,6 +56,7 @@ class MySqlRolesTest {
                 MySqlDialect dialect = new MySqlDialect(DialectInitData.fromConnection(c));
 
                 assertThat(dialect.supportsRoles()).as("supportsRoles").isEqualTo(expected);
+                assertThat(dialect.supportsUserAsRole()).as("supportsUserAsRole").isEqualTo(expected);
 
                 if (!expected) {
                     assertThat(dialect.createRole("rt_role", false)).as("no role on 5.7").isEmpty();
@@ -89,6 +90,18 @@ class MySqlRolesTest {
                 st.execute(dialect.grantRole("rt_role", "rt_user", true));
                 assertThat(String.join(" ", rows(st, "SHOW GRANTS FOR rt_user"))).as("with the admin option")
                         .contains("GRANT `rt_role`@`%` TO `rt_user`@`%` WITH ADMIN OPTION");
+
+                // a user granted like a role: the grantee holds the user's privileges
+                st.execute(dialect.grantTablePrivilege("INSERT", ITEMS, "rt_user", false));
+                st.execute(dialect.createUser("rt_other", false).orElseThrow());
+                st.execute(dialect.grantRole("rt_user", "rt_other", false));
+                assertThat(String.join(" ", rows(st, "SHOW GRANTS FOR rt_other"))).as("the user granted like a role")
+                        .contains("GRANT `rt_user`@`%` TO `rt_other`@`%`");
+                // MySQL folds what the user holds itself and through its role into one line: SELECT, INSERT
+                assertThat(String.join(" ", rows(st, "SHOW GRANTS FOR rt_other USING rt_user")))
+                        .as("the grantee holds the user's privilege")
+                        .contains("INSERT ON `rt`.`items` TO `rt_other`@`%`");
+                st.execute(dialect.dropUser("rt_other", false).orElseThrow());
 
                 st.execute(dialect.dropRole("rt_role", false).orElseThrow());
                 assertThat(rows(st, "SELECT user FROM mysql.user WHERE user = 'rt_role'")).as("dropped").isEmpty();

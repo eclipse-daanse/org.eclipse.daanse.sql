@@ -583,6 +583,12 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
         return true;
     }
 
+    /** PostgreSQL: a user is a role that may log in, and a role is granted to another as any role is. */
+    @Override
+    public boolean supportsUserAsRole() {
+        return true;
+    }
+
     /**
      * PostgreSQL has no {@code CREATE USER IF NOT EXISTS}: with {@code ifNotExists} the statement is a
      * {@code DO} block that takes an existing role of the name as done.

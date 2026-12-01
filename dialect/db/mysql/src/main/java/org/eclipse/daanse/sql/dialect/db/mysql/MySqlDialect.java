@@ -1122,4 +1122,13 @@ public class MySqlDialect extends AbstractJdbcDialect {
     public boolean supportsRoles() {
         return dialectVersion.isUnknownOrAtLeast(8, 0);
     }
+
+    /**
+     * MySQL: from 8.0 users and roles are accounts alike, and {@code GRANT 'u' TO 'v'} grants a user
+     * like a role.
+     */
+    @Override
+    public boolean supportsUserAsRole() {
+        return supportsRoles();
+    }
 }

@@ -10,6 +10,7 @@
 package org.eclipse.daanse.sql.jdbc.metadata;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -19,6 +20,8 @@ import java.util.List;
 import java.util.Locale;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.oracle.OracleContainer;
@@ -123,5 +126,36 @@ class OracleMetadataContractTest extends MetadataProviderContract {
     @Test
     void theSequencesOfOracleItselfAreRead() throws SQLException {
         assertThat(provider().getAllSequences(connection(), null, "SYS")).isNotEmpty();
+    }
+
+    /**
+     * The container's user reads with plain rights, from views every user may read: every user, the
+     * roles it holds, also one it holds through another role, and the memberships among them; a role it does not hold
+     * stays unseen. It reads in a session of its own, which has the roles granted before it began.
+     */
+    @Test
+    void usersRolesAndMembershipsAreReadWithPlainReadRights() throws SQLException {
+        try (var s = system.createStatement()) {
+            s.execute("CREATE ROLE R_PARENT");
+            s.execute("CREATE ROLE R_CHILD");
+            s.execute("CREATE ROLE R_OTHER");
+            s.execute("GRANT R_PARENT TO R_CHILD WITH ADMIN OPTION");
+            s.execute("GRANT R_CHILD TO " + sales());
+        }
+        try (Connection reader = DriverManager.getConnection(container.getJdbcUrl(), container.getUsername(),
+                container.getPassword())) {
+            List<DatabasePrincipal> principals = provider().getAllPrincipals(reader).orElseThrow();
+            assertThat(principals).as("the users and roles")
+                    .extracting(DatabasePrincipal::name, DatabasePrincipal::kind)
+                    .contains(tuple(sales(), DatabasePrincipal.KIND_USER), tuple("STOCK", DatabasePrincipal.KIND_USER),
+                            tuple("SYSTEM", DatabasePrincipal.KIND_USER), tuple("R_CHILD", DatabasePrincipal.KIND_ROLE),
+                            tuple("R_PARENT", DatabasePrincipal.KIND_ROLE))
+                    .doesNotContain(tuple("R_OTHER", DatabasePrincipal.KIND_ROLE));
+
+            List<RoleMembership> memberships = provider().getAllRoleMemberships(reader).orElseThrow();
+            assertThat(memberships).as("the memberships")
+                    .extracting(RoleMembership::grantee, RoleMembership::role, m -> m.adminOption().orElse(null))
+                    .contains(tuple(sales(), "R_CHILD", "NO"), tuple("R_CHILD", "R_PARENT", "YES"));
+        }
     }
 }
