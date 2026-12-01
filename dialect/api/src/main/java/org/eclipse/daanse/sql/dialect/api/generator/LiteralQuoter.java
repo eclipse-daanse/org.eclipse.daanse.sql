@@ -19,6 +19,18 @@ public interface LiteralQuoter {
 
     void quoteStringLiteral(StringBuilder buf, String s);
 
+    /**
+     * Whether the database reads a backslash in a string literal as an escape character
+     * ({@code 'it\'s'}), as MySQL, MariaDB, ClickHouse and Hive do. The SQL standard, and
+     * PostgreSQL, H2, Oracle, SQL Server and DuckDB, read it as an ordinary character.
+     * {@link #quoteStringLiteral(StringBuilder, String)} of such a dialect escapes it.
+     *
+     * @return {@code true} when a backslash escapes the character after it
+     */
+    default boolean backslashEscapesInStringLiterals() {
+        return false;
+    }
+
     void quoteNumericLiteral(StringBuilder buf, String value);
 
     void quoteBooleanLiteral(StringBuilder buf, String value);

@@ -26,11 +26,35 @@ configured dialect — or throws a `GuardException`. It rejects, by construction
 The guard **fails closed**: any unexpected error during validation results in a
 `GuardException`, never an approved statement.
 
+## Names are written as the database has them
+
+The guard resolves each schema, table and column of a query against the `DatabaseCatalog` it was
+given and writes the statement with the catalog's spelling, quoted by the dialect:
+`select * from Foo` on a catalog that names the table `sch.foo` becomes
+`SELECT "foo"."id", "foo"."name" FROM "sch"."foo"`. The catalog's names must therefore be the
+names the database really uses.
+
+- A **quoted** name (`"x"`, `` `x` ``, `[x]`) matches only the object with exactly that name.
+  `SELECT * FROM "FOO"` on a catalog that has only `foo` is refused: whoever quotes a name means
+  that name. This is how the SQL standard, Oracle, H2, Derby and PostgreSQL treat it.
+- An **unquoted** name matches first as the database resolves it, folded by the dialect
+  (`Dialect.caseFolding()`: upper case on Oracle, H2 and Derby, lower case on PostgreSQL); then as
+  written; then the one object whose name matches ignoring case. So `select * from foo` also
+  finds a table the catalog names `FOO`. When objects differ only by case (`foo` and `FOO`) and
+  none of these picks one, the name is refused as ambiguous.
+
+This holds in every part of a query: joins and `USING`, subqueries, set operations, derived tables
+and CTEs. Every catalog table is written with its schema, also inside subqueries, so the statement
+never depends on the connection's default schema. A CTE reference stays a CTE reference, even when a
+catalog table has the same name. Columns of a derived table or CTE, and output aliases used in
+`ORDER BY`, are written in the case the dialect folds the unquoted alias to; a quoted reference to
+them must match that exactly. The dialect is the one the guard is created with; the guard does not
+detect it.
+
 ## The function whitelist
 
 The whitelist is the control for which functions a query may call. It is a
-`List<String>` of **full-match, case-sensitive regular expressions** (evaluated with
-`java.util.regex.Pattern.matches`). Every function name appearing anywhere in the
+`List<String>` of **full-match regular expressions**. Every function name appearing anywhere in the
 query — SELECT list, `WHERE`, `HAVING`, subqueries, and so on — must be matched in
 full by at least one pattern, or the whole statement is rejected with
 `GuardException("Query has disallowed functions.")`.
@@ -45,8 +69,13 @@ Key points:
 
 - **An empty list rejects every function** — `List.of()` is the secure default, and
   the guard is safe out of the box.
-- Matching is **case-sensitive and anchored**: `"sum"` matches only `sum`, not `SUM`.
-  Use `"(?i)sum"`, or list both spellings, when you need case-insensitivity.
+- Matching is **anchored**: `"sum"` never matches `summary` or `dbo.sum`.
+- An **unquoted** name is matched **case-insensitively**, the way SQL resolves it:
+  `"sum"` matches `sum(x)`, `SUM(x)` and `Sum(x)`.
+- A **quoted** name is matched **exactly, quotes included**: a quoted name is exact in
+  SQL and may be a different, user-defined function (`"SUM"(x)` on PostgreSQL), so
+  `"sum"` does not match `"SUM"(x)` or `"sum"(x)`. To allow a quoted call, list it with
+  its quotes, e.g. `"\"sum\""`.
 - `List.of(".*")` allows **every** function and is strongly discouraged — see below.
 
 ## Keep the whitelist tight

@@ -28,18 +28,30 @@ public interface SqlGuardFactory {
      * @param currentSchemaName       the schema assumed for unqualified names.
      * @param databaseCatalog         the catalog, schemas, tables and columns that
      *                                queries are allowed to reference; anything not
-     *                                described here is rejected.
+     *                                described here is rejected. Their names are the
+     *                                names the database uses: the guard's output writes
+     *                                every referenced object with exactly this spelling.
+     *                                A quoted name in a query matches only the object with
+     *                                exactly that name. An unquoted name matches as the
+     *                                dialect folds it, else as written, else the one object
+     *                                that matches ignoring case; names that match several
+     *                                objects differing only by case are rejected as
+     *                                ambiguous.
      * @param whitelistFunctionsPatterns the functions a query may call, as a list of
-     *            <strong>full-match, case-sensitive</strong> regular expressions
-     *            (evaluated with {@link java.util.regex.Pattern#matches}). A pattern
-     *            is tested against every function name appearing anywhere in the
-     *            query. A function passes only if at least one pattern matches its
-     *            whole name; a single unmatched function rejects the statement.
+     *            <strong>full-match</strong> regular expressions. A pattern is tested
+     *            against every function name appearing anywhere in the query. A
+     *            function passes only if at least one pattern matches its whole name;
+     *            a single unmatched function rejects the statement.
      *            <ul>
      *            <li>An <strong>empty list rejects every function</strong> — this is
      *            the secure default.</li>
-     *            <li>{@code "sum"} matches only {@code sum}, not {@code SUM}; use
-     *            {@code "(?i)sum"} or list both spellings for case-insensitivity.</li>
+     *            <li>An <strong>unquoted</strong> function name is matched
+     *            case-insensitively, as SQL resolves it: {@code "sum"} matches
+     *            {@code sum}, {@code SUM} and {@code Sum}.</li>
+     *            <li>A <strong>quoted</strong> function name is matched exactly,
+     *            quotes included, because a quoted name is exact in SQL and may name
+     *            a different, user-defined function: {@code "sum"} does not match
+     *            {@code "SUM"(x)} or {@code "sum"(x)}.</li>
      *            <li>{@code List.of(".*")} allows <em>every</em> function and is
      *            strongly discouraged: it re-enables side-effecting and
      *            denial-of-service functions (e.g. {@code nextval}, {@code setval},

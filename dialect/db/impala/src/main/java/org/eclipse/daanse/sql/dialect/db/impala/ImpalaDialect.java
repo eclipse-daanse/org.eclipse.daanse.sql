@@ -101,27 +101,6 @@ public class ImpalaDialect extends HiveDialect {
     }
 
     @Override
-    public void quoteStringLiteral(StringBuilder buf, String value) {
-        String quote = "\'";
-        String s0 = value;
-
-        if (s0.contains("\\")) {
-            // NOTE: no-op replacement, kept for behavioral fidelity with the
-            // legacy (Mondrian-era) dialect — backslashes are never doubled.
-            s0 = s0.replace("\\\\", "\\\\");
-        }
-        if (s0.contains(quote)) {
-            s0 = s0.replace(quote, "\\\\" + quote);
-        }
-
-        buf.append(quote);
-
-        buf.append(s0);
-
-        buf.append(quote);
-    }
-
-    @Override
     public boolean allowsRegularExpressionInWhereClause() {
         return true;
     }

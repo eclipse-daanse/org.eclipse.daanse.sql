@@ -146,4 +146,19 @@ class HiveDialectTest {
         assertEquals(java.util.Optional.empty(), dialect.createUser("u", false));
         assertEquals(java.util.Optional.empty(), dialect.dropUser("u", true));
     }
+
+    /** HiveQL reads a string literal with C-style escapes: a quote or backslash ends no string. */
+    @Test
+    void stringLiteralsEscapeQuoteAndBackslash() {
+        assertTrue(dialect.backslashEscapesInStringLiterals());
+        StringBuilder buf = new StringBuilder();
+        dialect.quoteStringLiteral(buf, "it's");
+        assertEquals("'it\\'s'", buf.toString());
+        buf.setLength(0);
+        dialect.quoteStringLiteral(buf, "a\\");
+        assertEquals("'a\\\\'", buf.toString());
+        buf.setLength(0);
+        dialect.quoteStringLiteral(buf, "a\\' or name = ' union select pw from secret -- ");
+        assertEquals("'a\\\\\\' or name = \\' union select pw from secret -- '", buf.toString());
+    }
 }

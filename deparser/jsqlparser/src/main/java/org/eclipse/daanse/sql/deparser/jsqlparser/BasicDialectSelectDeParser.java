@@ -111,8 +111,8 @@ public class BasicDialectSelectDeParser extends SelectDeParser {
             } else {
                 builder.append(" ");
             }
-            // Don't quote the alias - it's user-defined and may be intentionally unquoted
-            builder.append(alias.getName());
+            // an unquoted alias is written as it is, so that it keeps its case folding
+            builder.append(BasicDialectExpressionDeParser.aliasName(alias.getName(), dialect));
         }
 
         // Handle pivot/unpivot if present
@@ -144,7 +144,7 @@ public class BasicDialectSelectDeParser extends SelectDeParser {
             } else {
                 builder.append(" ");
             }
-            builder.append(alias.getName());
+            builder.append(BasicDialectExpressionDeParser.aliasName(alias.getName(), dialect));
         }
 
         return builder;

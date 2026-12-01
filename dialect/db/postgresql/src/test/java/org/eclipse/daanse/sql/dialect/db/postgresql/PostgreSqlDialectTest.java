@@ -65,14 +65,14 @@ class PostgreSqlDialectTest {
         String sql = dialect.regexGenerator().generateRegularExpression("table.column", "(?i)|(?u).*a.*").get()
                 .toString();
         assertEquals(
-                "cast(table.column as text) is not null and cast(table.column as text) ~ '(?i)\\A(?:.*a.*)\\Z'",
+                "cast(table.column as text) is not null and cast(table.column as text) ~ E'(?i)\\\\A(?:.*a.*)\\\\Z'",
                 sql);
     }
 
     @Test
     void testGenerateRegularExpression_CaseSensitive() throws Exception {
         String sql = dialect.regexGenerator().generateRegularExpression("table.column", ".*a.*").get().toString();
-        assertEquals("cast(table.column as text) is not null and cast(table.column as text) ~ '\\A(?:.*a.*)\\Z'",
+        assertEquals("cast(table.column as text) is not null and cast(table.column as text) ~ E'\\\\A(?:.*a.*)\\\\Z'",
                 sql);
     }
 
