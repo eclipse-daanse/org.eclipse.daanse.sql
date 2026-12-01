@@ -45,6 +45,21 @@ public class HiveDialect extends AbstractJdbcDialect {
         return false;
     }
 
+    /** HiveQL (and Impala) read a string literal with C-style escapes. */
+    @Override
+    public boolean backslashEscapesInStringLiterals() {
+        return true;
+    }
+
+    /**
+     * A string literal as HiveQL and Impala read it: a backslash escapes the character after
+     * it, so a backslash and a quote of the value are each escaped with one.
+     */
+    @Override
+    public void quoteStringLiteral(StringBuilder buf, String s) {
+        buf.append('\'').append(s.replace("\\", "\\\\").replace("'", "\\'")).append('\'');
+    }
+
     @Override
     public boolean allowsCompoundCountDistinct() {
         return true;

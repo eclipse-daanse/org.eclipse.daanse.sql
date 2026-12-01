@@ -61,8 +61,14 @@ public class TranspilerSqlGuard implements SqlGuard {
     private static final String COULD_NOT_VALIDATE = "Statement could not be validated.";
     private static final String ONLY_ONE_STATEMENT_IS_PERMITTED = "Only a single statement is permitted.";
     private static final String STATEMENT_HAS_SIDE_EFFECTS = "Statement has side effects or does not return rows.";
+    private static final String STATEMENT_TOO_LONG = "Statement is too long.";
+    private static final String STATEMENT_TOO_DEEP = "Statement is nested too deeply.";
+
+    /** The longest statement text the guard reads, in characters. */
+    static final int MAX_STATEMENT_LENGTH = 100_000;
     private static final Logger LOGGER = LoggerFactory.getLogger(TranspilerSqlGuard.class);
     private JdbcMetaData jdbcMetaDataToCopy;
+    private CanonicalNames canonicalNames;
     private List<String> whitelistFunctionsPatterns = new ArrayList<String>();
     private Dialect dialect;
     private DialectDeparser dialectDeparser;
@@ -71,6 +77,7 @@ public class TranspilerSqlGuard implements SqlGuard {
         this.whitelistFunctionsPatterns = whitelistFunctionsPatterns;
         this.dialectDeparser = dialectDeparser;
         jdbcMetaDataToCopy = calculateMetaData(currentCatalogName, currentSchemaName, databaseCatalog);
+        canonicalNames = new CanonicalNames(currentSchemaName, databaseCatalog, dialect.caseFolding());
         this.dialect = dialect;
 
     }
@@ -80,11 +87,16 @@ public class TranspilerSqlGuard implements SqlGuard {
 
         LOGGER.atInfo().log("guard incoming: {}", sqlStr);
 
-        JSQLResolver resolver = new JSQLResolver(jdbcMetaDataToCopy);
-
         if (sqlStr == null || sqlStr.trim().isEmpty()) {
             throw new EmptyStatementGuardException();
         }
+        if (sqlStr.length() > MAX_STATEMENT_LENGTH) {
+            throw new GuardException(STATEMENT_TOO_LONG);
+        }
+
+        // the resolvers write derived tables into the meta data they are given: each
+        // statement gets its own copy, so that no statement changes what the next may read
+        JSQLResolver resolver = new JSQLResolver(JdbcMetaData.copyOf(jdbcMetaDataToCopy));
 
         try {
             // parse the whole input as a script: CCJSqlParserUtil.parse() stops after the
@@ -108,6 +120,20 @@ public class TranspilerSqlGuard implements SqlGuard {
                 // The resolver does not populate its update/insert column lists for that
                 // case, so reject it explicitly before anything else.
                 validateReadOnly((Select) st);
+
+                // what the statement may contain, by the kind of each node; reads every
+                // string literal once so that the dialect writes it again
+                List<String> policyDisallowed = StatementPolicy.check(st, this::isWhitelistedFunction);
+
+                // each OVER w gets the definition of w: its expressions are resolved, checked
+                // and written where they are used
+                WrittenNames.inlineWindows(st);
+
+                // before any resolver adds columns of its own (it expands every *)
+                Set<net.sf.jsqlparser.schema.Column> writtenColumns = DeparserColumResolver.columnsOf(st);
+
+                // ORDER BY an output alias: the resolver does not know output aliases
+                OutputAliasOrdering aliasOrdering = OutputAliasOrdering.detach((Select) st, dialect.caseFolding());
 
                 resolver.resolve(st);
 
@@ -153,6 +179,7 @@ public class TranspilerSqlGuard implements SqlGuard {
                         disallowedFunctions.add(function);
                     }
                 }
+                disallowedFunctions.addAll(policyDisallowed);
                 if (!disallowedFunctions.isEmpty()) {
                     LOGGER.atInfo().log(QUERY_HAS_DISAllOWED_FUNCTIONS);
                     throw new GuardException(QUERY_HAS_DISAllOWED_FUNCTIONS);
@@ -167,12 +194,16 @@ public class TranspilerSqlGuard implements SqlGuard {
 
                 // we can finally resolve for the actually returned columns
                 // on the very same AST that was validated above: no second parse
-                DeparserColumResolver columResolver = new DeparserColumResolver(jdbcMetaDataToCopy, dialect,
-                        dialectDeparser);
+                DeparserColumResolver columResolver = new DeparserColumResolver(
+                        JdbcMetaData.copyOf(jdbcMetaDataToCopy), dialect, dialectDeparser, canonicalNames);
                 columResolver.setCommentFlag(false);
                 columResolver.setErrorMode(JdbcMetaData.ErrorMode.STRICT);
+                columResolver.setWrittenColumns(writtenColumns);
 
-                String rewritten = columResolver.getResolvedStatementText(st);
+                String rewritten = columResolver.getResolvedStatementText(st, aliasOrdering::restore);
+
+                // the text, read again as the database reads it, must hold what was checked
+                WrittenStatementCheck.check(rewritten, st, dialect);
 
                 LOGGER.atInfo().log("guard outgoing: {}", rewritten);
 
@@ -187,6 +218,18 @@ public class TranspilerSqlGuard implements SqlGuard {
         } catch (CatalogNotFoundException | ColumnNotFoundException | SchemaNotFoundException
             | TableNotDeclaredException | TableNotFoundException ex) {
             throw new UnresolvableObjectsGuardException(ex.getMessage());
+        } catch (StatementPolicy.DisallowedFunctionException ex) {
+            LOGGER.atInfo().log("{}: {}", QUERY_HAS_DISAllOWED_FUNCTIONS, ex.name);
+            throw new GuardException(QUERY_HAS_DISAllOWED_FUNCTIONS);
+        } catch (StatementPolicy.RefusedException | AstWalk.UnreadableNodeException ex) {
+            LOGGER.atInfo().log(ex.getMessage());
+            throw new GuardException(ex.getMessage());
+        } catch (StackOverflowError ex) {
+            // a statement nested too deeply for the parser or a resolver: refused, not thrown
+            throw new GuardException(STATEMENT_TOO_DEEP);
+        } catch (CanonicalNames.NameException ex) {
+            LOGGER.atInfo().log(ex.getMessage());
+            throw new UnresolvableObjectsGuardException(ex.getMessage());
         } catch (RuntimeException ex) {
             // Fail closed: any unexpected error while validating untrusted SQL must
             // deny the statement, never let it through or leak an internal exception.
@@ -196,13 +239,31 @@ public class TranspilerSqlGuard implements SqlGuard {
 
     }
 
-    private boolean isWhitelistedFunction(String function) {
-        for (String pattern : whitelistFunctionsPatterns) {
-            if (Pattern.matches(pattern, function)) {
+    /**
+     * Whether a function name, as the resolver reports it, is matched in full by a
+     * whitelist pattern.
+     *
+     * SQL resolves an unquoted function name without regard to case: {@code SUM(x)},
+     * {@code Sum(x)} and {@code sum(x)} call the same function. A pattern therefore
+     * matches an unquoted name case-insensitively. A quoted name is exact in SQL and
+     * may name a different, user-defined function ({@code "SUM"(x)} on PostgreSQL), so
+     * it keeps the exact, case-sensitive match. The resolver reports quoted names with
+     * their quotes, which is what tells the two apart.
+     */
+    static boolean isWhitelisted(List<String> patterns, String function) {
+        boolean quoted = function.indexOf('"') >= 0 || function.indexOf('`') >= 0 || function.indexOf('[') >= 0;
+        for (String pattern : patterns) {
+            Pattern compiled = quoted ? Pattern.compile(pattern)
+                    : Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            if (compiled.matcher(function).matches()) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isWhitelistedFunction(String function) {
+        return isWhitelisted(whitelistFunctionsPatterns, function);
     }
 
     private void validateFeatures(Statement st, List<String> allowedFunctions) throws GuardException {

@@ -57,6 +57,21 @@ import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 public class PostgreSqlDialect extends AbstractJdbcDialect {
 
     /**
+     * A plain literal; a value with a backslash as an escape string literal ({@code E'a\\\\b'}).
+     * A plain literal reads a backslash as an ordinary character only while the server's
+     * {@code standard_conforming_strings} is on; with it off, {@code \\'} would end no string.
+     * An escape string literal reads the same with either setting.
+     */
+    @Override
+    public void quoteStringLiteral(StringBuilder buf, String s) {
+        if (s != null && s.indexOf('\\') >= 0) {
+            buf.append("E'").append(s.replace("\\", "\\\\").replace("'", "''")).append('\'');
+            return;
+        }
+        super.quoteStringLiteral(buf, s);
+    }
+
+    /**
      * Long text is {@code TEXT}; PostgreSQL knows no {@code CLOB} (the CWM structure of Adventure Works DW declares
      * {@code nvarchar(max)} and {@code xml} as national large objects). A {@code BLOB} is what pgjdbc reads and writes
      * as {@link java.sql.Blob}: a large object referenced by an {@code OID} column -- a NULL bound as BLOB is an oid, and

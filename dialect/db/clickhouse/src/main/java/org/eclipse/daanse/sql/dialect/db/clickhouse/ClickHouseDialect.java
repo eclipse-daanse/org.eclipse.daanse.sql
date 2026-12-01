@@ -445,6 +445,11 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
     }
 
     @Override
+    public boolean backslashEscapesInStringLiterals() {
+        return true;
+    }
+
+    @Override
     public void quoteStringLiteral(StringBuilder buf, String s) {
         buf.append('\'');
 

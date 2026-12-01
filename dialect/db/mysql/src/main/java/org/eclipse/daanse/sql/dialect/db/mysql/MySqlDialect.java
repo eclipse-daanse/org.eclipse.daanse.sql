@@ -400,6 +400,11 @@ public class MySqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
+    public boolean backslashEscapesInStringLiterals() {
+        return true;
+    }
+
+    @Override
     public void quoteStringLiteral(StringBuilder buf, String s) {
         // Go beyond standard singleQuoteString; also quote backslash.
         buf.append('\'');

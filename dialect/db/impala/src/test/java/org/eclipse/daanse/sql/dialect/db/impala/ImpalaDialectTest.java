@@ -57,7 +57,9 @@ class ImpalaDialectTest {
         assertTrue(sql.contains("UPPER"));
         assertTrue(sql.contains("cast(table.column as string)"));
         assertTrue(sql.contains("REGEXP"));
-        assertTrue(sql.contains("'\\A(?:.*A.*)\\z'"));
+        // Impala reads a backslash in a literal as an escape: the regular expression's own
+        // backslashes are doubled, so that Impala passes \\A and \\z to the matcher
+        assertTrue(sql.contains("'\\\\A(?:.*A.*)\\\\z'"));
     }
 
     @Test
@@ -66,7 +68,9 @@ class ImpalaDialectTest {
         assertFalse(sql.contains("UPPER"));
         assertTrue(sql.contains("cast(table.column as string)"));
         assertTrue(sql.contains("REGEXP"));
-        assertTrue(sql.contains("'\\A(?:.*1.*)\\z'"));
+        // Impala reads a backslash in a literal as an escape: the regular expression's own
+        // backslashes are doubled, so that Impala passes \\A and \\z to the matcher
+        assertTrue(sql.contains("'\\\\A(?:.*1.*)\\\\z'"));
     }
 
     @Test
@@ -97,11 +101,19 @@ class ImpalaDialectTest {
                 dialect.generateOrderItem("column1", true, false, false).toString());
     }
 
+    /** Impala reads {@code \\'} as an escaped quote, and {@code \\\\} as one backslash. */
     @Test
     void testQuoteStringLiteral() {
         StringBuilder buf = new StringBuilder();
         dialect.quoteStringLiteral(buf, "it's");
-        assertEquals("'it\\\\'s'", buf.toString());
+        assertEquals("'it\\'s'", buf.toString());
+        buf.setLength(0);
+        dialect.quoteStringLiteral(buf, "a\\");
+        assertEquals("'a\\\\'", buf.toString());
+        buf.setLength(0);
+        dialect.quoteStringLiteral(buf, "a\\' or 1=1 --");
+        assertEquals("'a\\\\\\' or 1=1 --'", buf.toString());
+        assertTrue(dialect.backslashEscapesInStringLiterals());
     }
 
     @Test
