@@ -85,7 +85,7 @@ Allow only the specific aggregate/scalar functions your use case needs. In parti
 data exfiltration, for example:
 
 | Category | Examples |
-|---|---|
+| --- | --- |
 | Sequence writes | `nextval`, `setval` |
 | Denial of service | `pg_sleep`, `benchmark` |
 | File / network I/O, RCE | `dblink`, `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `xp_cmdshell`, `load_file` |
