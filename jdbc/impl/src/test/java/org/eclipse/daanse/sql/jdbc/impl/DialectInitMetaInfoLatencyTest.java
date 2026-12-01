@@ -21,7 +21,13 @@ import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
 import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+/**
+ * {@code createMetaInfo} vs lightweight dialect-init read latency on an H2 in memory. A measurement, not a check: it
+ * only prints, so it runs on request alone, with {@code -Dlatency=true}.
+ */
+@EnabledIfSystemProperty(named = "latency", matches = "true")
 class DialectInitMetaInfoLatencyTest {
 
     private static final int WARMUP_ROUNDS = 3;
