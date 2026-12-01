@@ -1639,6 +1639,16 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
         return false;
     }
 
+    /**
+     * @return true if {@code grantRole} may name a user where it names a role: the database grants a
+     *         user to another user or role like a role, and the grantee holds the user's privileges.
+     *         PostgreSQL does, where a user is a role that may log in; MySQL from 8.0 does, where
+     *         users and roles are accounts alike. Most databases grant roles only.
+     */
+    default boolean supportsUserAsRole() {
+        return false;
+    }
+
     /** One table-rename step of a multi-rename. */
     record TableRename(TableReference table, String newName) {
     }

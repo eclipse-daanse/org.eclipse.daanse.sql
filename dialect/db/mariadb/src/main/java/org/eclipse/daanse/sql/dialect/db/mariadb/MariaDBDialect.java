@@ -192,6 +192,12 @@ public class MariaDBDialect extends MySqlDialect {
                 || dialectVersion.atLeast(new org.eclipse.daanse.sql.dialect.api.DialectVersion(10, 4, 2));
     }
 
+    /** MariaDB grants a role only, one made with {@code CREATE ROLE}; a user is no role there. */
+    @Override
+    public boolean supportsUserAsRole() {
+        return false;
+    }
+
     /**
      * MariaDB keeps a descending index column from 10.8; before, it took {@code DESC} and ignored it.
      * A dialect made without a connection takes such a version.

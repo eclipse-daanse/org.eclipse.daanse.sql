@@ -1717,26 +1717,18 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
-        // DBA_ROLE_PRIVS; fallback: own memberships via USER_ROLE_PRIVS.
+        // With plain read rights: the user's own memberships (USER_ROLE_PRIVS, those of PUBLIC among
+        // them) and those of the roles it holds, directly or through other roles (ROLE_ROLE_PRIVS).
         List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM DBA_ROLE_PRIVS ORDER BY GRANTEE, GRANTED_ROLE");
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT USERNAME AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM USER_ROLE_PRIVS
+                UNION
+                SELECT ROLE AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM ROLE_ROLE_PRIVS
+                ORDER BY 1, 2""");
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
                         rs.getString("GRANTEE"), rs.getString("GRANTED_ROLE"),
-                        Optional.empty(), Optional.ofNullable(rs.getString("ADMIN_OPTION"))));
-            }
-            return Optional.of(List.copyOf(result));
-        } catch (SQLException e) {
-            result.clear();
-        }
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT USERNAME, GRANTED_ROLE, ADMIN_OPTION FROM USER_ROLE_PRIVS ORDER BY GRANTED_ROLE");
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
-                        rs.getString("USERNAME"), rs.getString("GRANTED_ROLE"),
                         Optional.empty(), Optional.ofNullable(rs.getString("ADMIN_OPTION"))));
             }
         }
@@ -1746,10 +1738,11 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
-        // DBA_USERS/DBA_ROLES need elevated rights; without them: empty.
+        // With plain read rights: ALL_USERS names every user to every user; the roles are those the
+        // user holds, directly or through other roles.
         List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT USERNAME FROM DBA_USERS ORDER BY USERNAME");
+                "SELECT USERNAME FROM ALL_USERS ORDER BY USERNAME");
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("USERNAME"), org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
@@ -1757,15 +1750,31 @@ public class OracleMetadataProvider implements MetadataProvider {
         } catch (SQLException e) {
             return Optional.empty();
         }
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT ROLE FROM DBA_ROLES ORDER BY ROLE");
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("ROLE"), org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_ROLE));
-            }
-        } catch (SQLException e) {
-            return Optional.empty();
+        for (String role : roleNames(connection)) {
+            result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(role,
+                    org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_ROLE));
         }
         return Optional.of(List.copyOf(result));
+    }
+
+    /**
+     * The roles the current user holds: granted to it or to PUBLIC (USER_ROLE_PRIVS), and those
+     * granted to these roles in turn (ROLE_ROLE_PRIVS, which shows the roles the user has access to).
+     */
+    private static List<String> roleNames(Connection connection) throws SQLException {
+        List<String> roles = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT GRANTED_ROLE AS ROLE FROM USER_ROLE_PRIVS
+                UNION
+                SELECT ROLE FROM ROLE_ROLE_PRIVS
+                UNION
+                SELECT GRANTED_ROLE AS ROLE FROM ROLE_ROLE_PRIVS
+                ORDER BY 1""");
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                roles.add(rs.getString("ROLE"));
+            }
+        }
+        return roles;
     }
 }
