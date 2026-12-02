@@ -22,10 +22,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
@@ -70,8 +72,31 @@ import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
  * The H2 system-catalog/{@code information_schema} reader — the
  * {@link MetadataProvider} overrides extracted 1:1 from the SQL dialect (reading only,
  * no spelling).
+ * <p>
+ * H2 reads its catalog one way only: both scopes read the same, and every connection may read in
+ * the scope it asks for. The snapshot names the scope asked for.
  */
 public class H2MetadataProvider implements MetadataProvider {
+
+    private final MetadataScope scope;
+
+    public H2MetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public H2MetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new H2MetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
 
 
     @Override

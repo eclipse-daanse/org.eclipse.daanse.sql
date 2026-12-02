@@ -26,6 +26,7 @@ import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScopeException;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
+import org.eclipse.daanse.sql.jdbc.metadata.H2MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.record.schema.TableDefinitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TableMetaDataRecord;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
@@ -120,6 +121,16 @@ class DatabaseServiceReadsInOneScopeH2Test {
         assertThat(structure.scope()).isEqualTo(MetadataScope.USER);
         assertThat(structure.schemas()).extracting(SchemaReference::name).containsExactly("VISIBLE");
         assertThat(structure.tables()).extracting(t -> t.table().name()).containsExactly("ORDERS");
+    }
+
+    @Test
+    void aDatabaseThatReadsOneWayOnlyReportsTheScopeAskedFor() throws SQLException {
+        StructureInfo structure = new DatabaseServiceImpl()
+                .createMetaInfo(connection, new H2MetadataProvider(MetadataScope.USER), true).structureInfo();
+
+        assertThat(structure.requestedScope()).isEqualTo(MetadataScope.USER);
+        assertThat(structure.scope()).isEqualTo(MetadataScope.USER);
+        assertThat(structure.tables()).extracting(t -> t.table().name()).contains("ORDERS", "SECRET");
     }
 
     /**
