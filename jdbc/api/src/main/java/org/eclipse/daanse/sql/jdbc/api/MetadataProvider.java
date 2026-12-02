@@ -47,6 +47,18 @@ import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedType;
 import org.eclipse.daanse.sql.jdbc.api.schema.VersionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 
+/**
+ * Reads the metadata of one database engine from its system catalog, where JDBC's
+ * {@link java.sql.DatabaseMetaData} reads too little or too slowly. A method that returns
+ * {@link Optional#empty()} leaves the reading to JDBC.
+ * <p>
+ * A provider reads in one {@link MetadataScope}: the whole database ({@link MetadataScope#DATABASE},
+ * the default) or what the connected user may see ({@link MetadataScope#USER}). The scope is a
+ * property of the provider, not of a method: {@link #withScope(MetadataScope)} gives the provider for
+ * another scope, and every method of it reads in that scope. In {@link MetadataScope#DATABASE} a
+ * method may need rights the connection lacks; {@link #effectiveScope(Connection)} says beforehand
+ * whether it has them.
+ */
 public interface MetadataProvider {
 
     /**
@@ -56,6 +68,51 @@ public interface MetadataProvider {
      */
     MetadataProvider EMPTY = new MetadataProvider() {
     };
+
+    /**
+     * This provider reading in {@code scope}. A provider that reads one way only, or is in
+     * {@code scope} already, returns itself.
+     *
+     * @param scope the scope to read in
+     * @return the provider for {@code scope}
+     */
+    default MetadataProvider withScope(MetadataScope scope) {
+        return this;
+    }
+
+    /**
+     * The scope this provider was asked to read in.
+     *
+     * @return the scope {@link #withScope(MetadataScope)} gave it; {@link MetadataScope#DATABASE} by
+     *         default and for a provider that reads one way only
+     */
+    default MetadataScope scope() {
+        return MetadataScope.DATABASE;
+    }
+
+    /**
+     * The scope this provider reads in on {@code connection}: the one it was asked for, or
+     * {@link MetadataScope#USER} where {@link MetadataScope#DATABASE} was asked for and the
+     * connection may not read what that needs ({@link #scopeRequirement()}). Asked once before a
+     * snapshot, which is then read in the scope given, as a whole.
+     *
+     * @param connection the connection to read through
+     * @return the scope the connection may read in
+     * @throws SQLException on database access error
+     */
+    default MetadataScope effectiveScope(Connection connection) throws SQLException {
+        return scope();
+    }
+
+    /**
+     * The right a connection needs to read in {@link MetadataScope#DATABASE}, in words, as a message
+     * names it: {@code "none"} where every connection may.
+     *
+     * @return the right, such as {@code "SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY"}
+     */
+    default String scopeRequirement() {
+        return "none";
+    }
 
     /**
      * @param catalog the catalog name, or null
@@ -258,7 +315,11 @@ public interface MetadataProvider {
 
     /**
      * Bulk alternative to
-     * {@link java.sql.DatabaseMetaData#getSchemas(String, String)}.
+     * {@link java.sql.DatabaseMetaData#getSchemas(String, String)}: the schemas of the provider's
+     * scope, in a database that keeps its schemas as catalogs (MySQL, MariaDB) these catalogs. A
+     * snapshot reads the tables, routines and grants of these schemas; empty leaves the list to JDBC.
+     *
+     * @param catalog the catalog name, or {@code null} for the database of the connection
      */
     default Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog) throws SQLException {
         return Optional.empty();

@@ -36,6 +36,7 @@ import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.Prepared
 import org.eclipse.daanse.sql.dialect.db.testsupport.IndexRoundTrip;
 import org.eclipse.daanse.sql.dialect.db.testsupport.RoutineRoundTrip;
 import org.eclipse.daanse.sql.dialect.db.testsupport.UserRoundTrip;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
@@ -51,6 +52,11 @@ import org.testcontainers.containers.OracleContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+/**
+ * The statements of the Oracle dialect, run in a container and read back. The container's user
+ * {@code rt} writes and reads its own schema with plain rights, so its provider reads in
+ * {@link MetadataScope#USER}; SYSTEM reads the whole database.
+ */
 @Testcontainers
 @EnabledIfSystemProperty(named = "integration.docker", matches = "true")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -156,7 +162,7 @@ class OracleGeneratorsRoundTripTest {
         TableReference view = new TableReference(Optional.of(new SchemaReference(Optional.empty(), schema)),
                 "MV_USERS", TableReference.TYPE_VIEW);
         String query = "SELECT id, name FROM \"" + schema + "\".\"USERS\" WHERE id <= 5";
-        OracleMetadataProvider provider = new OracleMetadataProvider();
+        OracleMetadataProvider provider = new OracleMetadataProvider(MetadataScope.USER);
         String create = dialect.ddlGenerator().createMaterializedView(view, query, false).orElseThrow();
         String createIfNotExists = dialect.ddlGenerator().createMaterializedView(view, query, true).orElseThrow();
         String drop = dialect.ddlGenerator().dropMaterializedView(view, false).orElseThrow();
@@ -183,8 +189,8 @@ class OracleGeneratorsRoundTripTest {
     /** An index the dialect writes with a descending column is read back with the order of each column. */
     @Test
     void descending_index_column_is_created_and_read_back() throws SQLException {
-        IndexRoundTrip.assertDescendingIndexRoundTrip(conn, dialect.ddlGenerator(), new OracleMetadataProvider(), users,
-                "IX_USERS_DESC", "NAME", "ID");
+        IndexRoundTrip.assertDescendingIndexRoundTrip(conn, dialect.ddlGenerator(),
+                new OracleMetadataProvider(MetadataScope.USER), users, "IX_USERS_DESC", "NAME", "ID");
     }
 
     /**
@@ -210,7 +216,7 @@ class OracleGeneratorsRoundTripTest {
         } finally {
             conn.setAutoCommit(true);
         }
-        assertThat(new OracleMetadataProvider().getAllImportedKeys(conn, null, schema).orElseThrow())
+        assertThat(new OracleMetadataProvider(MetadataScope.USER).getAllImportedKeys(conn, null, schema).orElseThrow())
                 .filteredOn(key -> "FK_DC_DP".equals(key.name())).singleElement()
                 .satisfies(key -> assertThat(key.deferrability()).isEqualTo(ImportedKey.Deferrability.INITIALLY_DEFERRED));
         try (Statement s = conn.createStatement()) {
@@ -229,7 +235,7 @@ class OracleGeneratorsRoundTripTest {
         TableReference view = new TableReference(Optional.of(new SchemaReference(Optional.empty(), schema)),
                 "V_NOTED", TableReference.TYPE_VIEW);
         DatabaseServiceImpl service = new DatabaseServiceImpl();
-        OracleMetadataProvider provider = new OracleMetadataProvider();
+        OracleMetadataProvider provider = new OracleMetadataProvider(MetadataScope.USER);
         try (Statement s = conn.createStatement()) {
             s.execute("CREATE VIEW \"" + schema + "\".\"V_NOTED\" AS SELECT ID, NAME FROM \"" + schema + "\".\"USERS\"");
             s.execute(dialect.ddlGenerator().commentOnTable(view, "the view's comment").orElseThrow());
@@ -261,9 +267,10 @@ class OracleGeneratorsRoundTripTest {
                 List.of(RoutineParameter.in("N", "NUMBER"), new RoutineParameter("TOTAL", ParameterMode.INOUT,
                         "NUMBER")),
                 null, "plsql", "BEGIN TOTAL := TOTAL + N; END;");
-        RoutineRoundTrip.assertRoutineRoundTrip(conn, dialect.ddlGenerator(), new OracleMetadataProvider(), function,
-                procedure, "SELECT \"" + schema + "\".\"RT_ADD\"(2, 3) FROM DUAL", 5,
-                List.of("n IN", "total INOUT"), "RETURN A + B", "TOTAL := TOTAL + N");
+        RoutineRoundTrip.assertRoutineRoundTrip(conn, dialect.ddlGenerator(),
+                new OracleMetadataProvider(MetadataScope.USER), function, procedure,
+                "SELECT \"" + schema + "\".\"RT_ADD\"(2, 3) FROM DUAL", 5, List.of("n IN", "total INOUT"),
+                "RETURN A + B", "TOTAL := TOTAL + N");
     }
 
     /** A role the dialect writes is created, again where it can say so, read back and dropped. */

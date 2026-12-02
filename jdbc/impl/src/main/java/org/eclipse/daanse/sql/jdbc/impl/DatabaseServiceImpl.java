@@ -45,6 +45,8 @@ import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedTypeReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.VersionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScopeException;
 import org.eclipse.daanse.sql.jdbc.api.meta.DatabaseInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IdentifierInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
@@ -156,33 +158,78 @@ public class DatabaseServiceImpl implements DatabaseService {
      */
     @Override
     public MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider) throws SQLException {
+        return createMetaInfo(connection, metadataProvider, false);
+    }
+
+    @Override
+    public MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict)
+            throws SQLException {
         DatabaseMetaData databaseMetaData = connection.getMetaData();
-        return readMetaInfoWithProvider(connection, databaseMetaData, metadataProvider);
+        MetadataScope requested = metadataProvider.scope();
+        MetadataScope effective = metadataProvider.effectiveScope(connection);
+        MetadataProvider provider = metadataProvider;
+        if (effective != requested) {
+            String product = databaseMetaData.getDatabaseProductName();
+            if (strict) {
+                throw new MetadataScopeException(product, requested, effective, metadataProvider.scopeRequirement());
+            }
+            LOGGER.warn("The connection to {} may not read the metadata in scope {}, which needs {}: read in scope {}",
+                    product, requested, metadataProvider.scopeRequirement(), effective);
+            provider = metadataProvider.withScope(effective);
+        }
+        return readMetaInfoWithProvider(connection, databaseMetaData, provider, requested);
     }
 
     protected MetaInfo readMetaInfoWithProvider(Connection connection, DatabaseMetaData databaseMetaData,
             MetadataProvider provider) throws SQLException {
+        return readMetaInfoWithProvider(connection, databaseMetaData, provider, provider.scope());
+    }
+
+    /**
+     * A snapshot in the scope of {@code provider}, asked for in {@code requested}; the scope is not
+     * checked.
+     */
+    protected MetaInfo readMetaInfoWithProvider(Connection connection, DatabaseMetaData databaseMetaData,
+            MetadataProvider provider, MetadataScope requested) throws SQLException {
 
         // Standard metadata (always via JDBC)
         DatabaseInfo databaseInfo = readDatabaseInfo(databaseMetaData);
         IdentifierInfo identifierInfo = readIdentifierInfo(databaseMetaData);
         List<TypeInfo> typeInfos = getTypeInfo(databaseMetaData);
 
-        // Tables, columns, catalogs, schemas (always via JDBC as the base)
+        // Catalogs via JDBC; the schemas of the provider's scope where it lists them, else as JDBC
+        // lists them.
         List<CatalogReference> catalogs = getCatalogs(databaseMetaData);
-        List<SchemaReference> schemas = getSchemas(databaseMetaData);
-        List<TableDefinition> tables = getTableDefinitions(databaseMetaData);
-        // The tables come from every schema, but a provider's bulk method reads one schema — called
-        // without one, the connection's current schema only. So each bulk method is called for every
-        // schema the tables lie in, and for the current schema, and the snapshot holds the keys,
-        // constraints, indexes, … of all its tables, as the per-table JDBC fallbacks do.
-        List<String> tableSchemas = schemaNames(tables, connection);
-        // BULK: Tables — a provider that reads the tables itself gives them, schema by schema, as it
-        // gives the columns: SQL Server's driver reports no comments, Oracle's only on request.
-        Optional<List<TableDefinition>> providerTables = eachSchemaIfSupported(tableSchemas,
-                s -> provider.getAllTableDefinitions(connection, null, s, null, null));
-        if (providerTables.isPresent()) {
-            tables = providerTables.get();
+        Optional<List<SchemaReference>> providerSchemas = provider.getAllSchemas(connection, null);
+        List<SchemaReference> schemas = providerSchemas.isPresent() ? providerSchemas.get()
+                : getSchemas(databaseMetaData);
+        List<TableDefinition> tables;
+        // A provider's bulk method reads one schema — called without one, the connection's current
+        // schema only. So each bulk method is called for every schema of the snapshot, and the
+        // snapshot holds the keys, constraints, indexes, … of all its tables, as the per-table JDBC
+        // fallbacks do.
+        List<String> tableSchemas;
+        if (providerSchemas.isPresent()) {
+            // The schemas of the scope decide, not the driver, which reads as the user does: a
+            // provider that reads the tables itself gives them schema by schema.
+            List<String> scopeSchemas = providerSchemas.get().stream().map(SchemaReference::name).distinct()
+                    .toList();
+            Optional<List<TableDefinition>> providerTables = eachSchemaIfSupported(scopeSchemas,
+                    s -> provider.getAllTableDefinitions(connection, null, s, null, null));
+            tables = providerTables.isPresent() ? providerTables.get() : getTableDefinitions(databaseMetaData);
+            tableSchemas = union(scopeSchemas, schemaNamesOf(tables));
+        } else {
+            tables = getTableDefinitions(databaseMetaData);
+            // The tables come from every schema, and the current schema may hold sequences or
+            // routines without holding a table.
+            tableSchemas = schemaNames(tables, connection);
+            // BULK: Tables — a provider that reads the tables itself gives them, schema by schema, as
+            // it gives the columns: SQL Server's driver reports no comments, Oracle's only on request.
+            Optional<List<TableDefinition>> providerTables = eachSchemaIfSupported(tableSchemas,
+                    s -> provider.getAllTableDefinitions(connection, null, s, null, null));
+            if (providerTables.isPresent()) {
+                tables = providerTables.get();
+            }
         }
         // BULK: Columns — dialect-optimized when supported (Oracle's ALL_TAB_COLS
         // avoids the COLUMN_DEF LONG quirk that breaks DatabaseMetaData.getColumns).
@@ -305,8 +352,24 @@ public class DatabaseServiceImpl implements DatabaseService {
                 importedKeys, primaryKeys, triggers, sequences, checkConstraints, uniqueConstraints,
                 userDefinedTypes, viewDefinitions, procedures, functions, materializedViews, partitions,
                 tablePrivileges, List.copyOf(columnPrivileges), objectPrivileges, roleMemberships, principals,
-                synonyms);
+                synonyms, requested, provider.scope());
         return new MetaInfoRecord(databaseInfo, structureInfo, identifierInfo, typeInfos, indexInfos);
+    }
+
+    /** The names of the schemas the tables lie in, as {@link #schemaNames} names them. */
+    private static List<String> schemaNamesOf(List<TableDefinition> tables) {
+        Set<String> names = new LinkedHashSet<>();
+        for (TableDefinition td : tables) {
+            td.table().schema().map(SchemaReference::name).ifPresent(names::add);
+        }
+        return List.copyOf(names);
+    }
+
+    /** {@code first}, then what {@code second} adds, each once. */
+    private static List<String> union(List<String> first, List<String> second) {
+        Set<String> names = new LinkedHashSet<>(first);
+        names.addAll(second);
+        return List.copyOf(names);
     }
 
     /**
@@ -339,10 +402,7 @@ public class DatabaseServiceImpl implements DatabaseService {
      */
     private static List<String> schemaNames(List<TableDefinition> tables, Connection connection)
             throws SQLException {
-        Set<String> names = new LinkedHashSet<>();
-        for (TableDefinition td : tables) {
-            td.table().schema().map(SchemaReference::name).ifPresent(names::add);
-        }
+        Set<String> names = new LinkedHashSet<>(schemaNamesOf(tables));
         String current = connection.getSchema() != null ? connection.getSchema() : connection.getCatalog();
         if (current != null) {
             names.add(current);

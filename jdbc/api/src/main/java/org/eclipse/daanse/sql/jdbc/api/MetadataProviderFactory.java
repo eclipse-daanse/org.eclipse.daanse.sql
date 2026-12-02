@@ -29,5 +29,16 @@ public interface MetadataProviderFactory {
      */
     boolean supports(String databaseProductName);
 
+    /** @return the provider, reading in {@link MetadataScope#DATABASE} */
     MetadataProvider createProvider();
+
+    /**
+     * The provider for {@code scope}, as {@link MetadataProvider#withScope(MetadataScope)} gives it.
+     *
+     * @param scope the scope to read in
+     * @return the provider for {@code scope}
+     */
+    default MetadataProvider createProvider(MetadataScope scope) {
+        return createProvider().withScope(scope);
+    }
 }
