@@ -15,6 +15,7 @@ package org.eclipse.daanse.sql.jdbc.api.meta;
 
 import java.util.List;
 
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
@@ -124,6 +125,27 @@ public interface StructureInfo {
     /** @return database principals (users and roles), empty list if not available */
     default List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> principals() {
         return List.of();
+    }
+
+    /**
+     * The scope the snapshot was asked for.
+     *
+     * @return the scope asked for; {@link MetadataScope#DATABASE} where none was, as for a snapshot
+     *         read through JDBC alone, whose driver decides what it shows
+     */
+    default MetadataScope requestedScope() {
+        return MetadataScope.DATABASE;
+    }
+
+    /**
+     * The scope the snapshot was read in: the one asked for, or {@link MetadataScope#USER} where
+     * {@link MetadataScope#DATABASE} was asked for and the connection may not read the whole
+     * database.
+     *
+     * @return the scope read in; {@link MetadataScope#DATABASE} where none was asked for
+     */
+    default MetadataScope scope() {
+        return MetadataScope.DATABASE;
     }
 
 }

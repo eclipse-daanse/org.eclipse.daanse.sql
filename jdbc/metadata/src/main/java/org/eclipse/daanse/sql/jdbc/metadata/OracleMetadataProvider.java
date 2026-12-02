@@ -19,16 +19,23 @@ import java.sql.JDBCType;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
@@ -77,6 +84,8 @@ import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PseudoColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SequenceRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SynonymRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.TableDefinitionRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.TableMetaDataRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TablePrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
@@ -86,58 +95,194 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The Oracle system-catalog/{@code information_schema} reader — the
- * {@link MetadataProvider} overrides extracted 1:1 from the SQL dialect (reading only,
- * no spelling).
+ * The Oracle data dictionary reader — the {@link MetadataProvider} overrides extracted 1:1 from
+ * the SQL dialect (reading only, no spelling).
+ * <p>
+ * In {@link MetadataScope#DATABASE} it reads the {@code DBA_} views, which show every object, user,
+ * role, membership and grant of the database to a reader that may read them
+ * ({@code SELECT_CATALOG_ROLE} or {@code SELECT ANY DICTIONARY}); every structure too, not only the
+ * grants, as the {@code ALL_} views show a reader with these rights nothing of the schemas of
+ * others. In {@link MetadataScope#USER} it reads the {@code ALL_} views and the roles of the user
+ * from {@code USER_ROLE_PRIVS} and {@code ROLE_ROLE_PRIVS}, which every user may read and which
+ * show what the user has a right on.
  */
 public class OracleMetadataProvider implements MetadataProvider {
 
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OracleMetadataProvider.class);
 
+    /**
+     * The views the provider reads, without their prefix: {@code DBA_} in
+     * {@link MetadataScope#DATABASE}, {@code ALL_} in {@link MetadataScope#USER}.
+     */
+    private static final List<String> VIEWS = List.of("ARGUMENTS", "COL_COMMENTS", "COL_PRIVS", "CONS_COLUMNS",
+            "CONSTRAINTS", "IND_COLUMNS", "IND_EXPRESSIONS", "INDEXES", "MVIEWS", "OBJECTS", "PART_KEY_COLUMNS",
+            "PART_TABLES", "PROCEDURES", "SEQUENCES", "SOURCE", "SUBPART_KEY_COLUMNS", "SYNONYMS", "TAB_COLS",
+            "TAB_COMMENTS", "TAB_PARTITIONS", "TAB_PRIVS", "TAB_SUBPARTITIONS", "TRIGGERS", "TYPES", "USERS",
+            "VIEWS");
+
+    /** The views {@link MetadataScope#DATABASE} reads beyond {@link #VIEWS}, which have no {@code ALL_} form. */
+    private static final List<String> DATABASE_ONLY_VIEWS = List.of("ROLE_PRIVS", "ROLES");
+
+    private static final List<String> DATABASE_VIEWS = Stream.concat(VIEWS.stream(), DATABASE_ONLY_VIEWS.stream())
+            .toList();
+
+    private static final Pattern TOKEN = Pattern.compile("\\{([A-Z_]+)\\}");
+
+    private final MetadataScope scope;
+
+    public OracleMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public OracleMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new OracleMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
+
+    @Override
+    public MetadataScope effectiveScope(Connection connection) throws SQLException {
+        if (scope != MetadataScope.DATABASE) {
+            return scope;
+        }
+        // A DBA_ view may be granted on its own, so every view DATABASE reads is tried, not one.
+        try (Statement statement = connection.createStatement()) {
+            for (String view : DATABASE_VIEWS) {
+                try (ResultSet rs = statement.executeQuery("SELECT 1 FROM DBA_" + view + " WHERE 1 = 0")) {
+                    rs.next();
+                } catch (SQLException e) {
+                    LOGGER.debug("DBA_{} is not readable: {}", view, e.getMessage());
+                    return MetadataScope.USER;
+                }
+            }
+        }
+        return MetadataScope.DATABASE;
+    }
+
+    @Override
+    public String scopeRequirement() {
+        return "SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY";
+    }
+
+    @Override
+    public Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog)
+            throws SQLException {
+        return Optional.of(userNames(connection).stream()
+                .map(user -> new SchemaReference(Optional.empty(), user)).toList());
+    }
+
+    /**
+     * Every user: Oracle keeps a schema for each, and {@code ALL_USERS} names every user to every
+     * user.
+     */
+    private List<String> userNames(Connection connection) throws SQLException {
+        List<String> users = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                dictionary("SELECT USERNAME FROM {USERS} ORDER BY USERNAME"));
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                users.add(rs.getString("USERNAME"));
+            }
+        }
+        return users;
+    }
+
+    private String view(String name) {
+        return (scope == MetadataScope.DATABASE ? "DBA_" : "ALL_") + name;
+    }
+
+    /**
+     * The column of {@code TAB_PRIVS} and {@code COL_PRIVS} that names the owner of the object:
+     * {@code DBA_TAB_PRIVS} and {@code DBA_COL_PRIVS} call it {@code OWNER}, the {@code ALL_} views
+     * {@code TABLE_SCHEMA}.
+     */
+    private String privilegesOwner() {
+        return scope == MetadataScope.DATABASE ? "OWNER" : "TABLE_SCHEMA";
+    }
+
+    /**
+     * {@code sql} with each view named for the scope: {@code {OBJECTS}} is {@link #view(String)
+     * view("OBJECTS")}, {@code {PRIVS_OWNER}} the owner column of the privilege views.
+     */
+    private String dictionary(String sql) {
+        return TOKEN.matcher(sql).replaceAll(token -> "PRIVS_OWNER".equals(token.group(1)) ? privilegesOwner()
+                : view(token.group(1)));
+    }
+
     /** The language of a schema's own functions and procedures. */
     private static final Optional<String> PLSQL = Optional.of("plsql");
 
 
     /**
-     * The tables and views as the JDBC driver reports them, each with its comment from
-     * {@code ALL_TAB_COMMENTS}, read for the schemas in one query: the driver reports a table's
-     * comment only where the connection asks for it ({@code remarksReporting}).
+     * The tables, views and synonyms as the JDBC driver reports them, but from the views of the
+     * scope: the driver reads {@code ALL_OBJECTS}, which shows a reader of the {@code DBA_} views
+     * nothing of the schemas of others. A materialized view is a table there, as its container
+     * table is. Each with its comment from {@code TAB_COMMENTS}, which the driver reports only where
+     * the connection asks for it ({@code remarksReporting}).
      */
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition>> getAllTableDefinitions(
             Connection connection, String catalog, String schemaPattern, String tableNamePattern, String[] types)
             throws SQLException {
-        String sql = """
-                SELECT OWNER, TABLE_NAME, COMMENTS FROM ALL_TAB_COMMENTS
-                WHERE COMMENTS IS NOT NULL AND (? IS NULL OR OWNER LIKE ? ESCAPE '/')
-                """;
-        Map<TableKey, String> comments = new java.util.HashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setString(1, schemaPattern);
-            ps.setString(2, schemaPattern);
+        List<String> objectTypes = types == null ? List.of("TABLE", "VIEW", "SYNONYM") : List.of(types);
+        StringBuilder sql = new StringBuilder(dictionary("""
+                SELECT o.OWNER, o.OBJECT_NAME, o.OBJECT_TYPE, c.COMMENTS
+                FROM {OBJECTS} o
+                LEFT JOIN {TAB_COMMENTS} c ON c.OWNER = o.OWNER AND c.TABLE_NAME = o.OBJECT_NAME
+                WHERE o.OBJECT_TYPE IN (""")).append(String.join(", ", Collections.nCopies(
+                        Math.max(objectTypes.size(), 1), "?"))).append(")\n");
+        if (schemaPattern != null) {
+            sql.append("AND o.OWNER LIKE ? ESCAPE '/'\n");
+        }
+        if (tableNamePattern != null) {
+            sql.append("AND o.OBJECT_NAME LIKE ? ESCAPE '/'\n");
+        }
+        sql.append("ORDER BY o.OBJECT_TYPE, o.OWNER, o.OBJECT_NAME");
+        List<org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition> tables = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql.toString())) {
+            int index = 1;
+            if (objectTypes.isEmpty()) {
+                ps.setString(index++, "");
+            }
+            for (String type : objectTypes) {
+                ps.setString(index++, type);
+            }
+            if (schemaPattern != null) {
+                ps.setString(index++, schemaPattern);
+            }
+            if (tableNamePattern != null) {
+                ps.setString(index++, tableNamePattern);
+            }
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    comments.put(new TableKey(rs.getString("OWNER"), rs.getString("TABLE_NAME")),
-                            rs.getString("COMMENTS"));
+                    TableReference table = new TableReference(
+                            Optional.of(new SchemaReference(Optional.empty(), rs.getString("OWNER"))),
+                            rs.getString("OBJECT_NAME"), rs.getString("OBJECT_TYPE"));
+                    tables.add(new TableDefinitionRecord(table, new TableMetaDataRecord(
+                            Optional.ofNullable(rs.getString("COMMENTS")), Optional.empty(), Optional.empty(),
+                            Optional.empty(), Optional.empty(), Optional.empty())));
                 }
             }
         }
-        return Optional.of(DriverMetadata.tables(connection, catalog, schemaPattern, tableNamePattern, types,
-                (schema, table, column) -> comments.get(new TableKey(schema, table))));
-    }
-
-    /** A table or view by its owner, the schema, and its name. */
-    private record TableKey(String owner, String table) {
+        return Optional.of(List.copyOf(tables));
     }
 
 
     @Override
     public List<Trigger> getAllTriggers(Connection connection, String catalog, String schema) throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT TRIGGER_NAME, TABLE_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, WHEN_CLAUSE, TRIGGER_BODY
-                FROM ALL_TRIGGERS WHERE OWNER = ? ORDER BY TABLE_NAME, TRIGGER_NAME
-                """;
+                FROM {TRIGGERS} WHERE OWNER = ? ORDER BY TABLE_NAME, TRIGGER_NAME
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -155,11 +300,11 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public List<Trigger> getTriggers(Connection connection, String catalog, String schema, String tableName)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT TRIGGER_NAME, TABLE_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, WHEN_CLAUSE, TRIGGER_BODY
-                FROM ALL_TRIGGERS WHERE OWNER = ? AND TABLE_NAME = ?
+                FROM {TRIGGERS} WHERE OWNER = ? AND TABLE_NAME = ?
                 ORDER BY TRIGGER_NAME
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -177,10 +322,10 @@ public class OracleMetadataProvider implements MetadataProvider {
 
     @Override
     public List<Sequence> getAllSequences(Connection connection, String catalog, String schema) throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT SEQUENCE_NAME, MIN_VALUE, MAX_VALUE, INCREMENT_BY, CYCLE_FLAG, CACHE_SIZE, LAST_NUMBER
-                FROM ALL_SEQUENCES WHERE SEQUENCE_OWNER = ? ORDER BY SEQUENCE_NAME
-                """;
+                FROM {SEQUENCES} WHERE SEQUENCE_OWNER = ? ORDER BY SEQUENCE_NAME
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<Sequence> sequences = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -211,14 +356,14 @@ public class OracleMetadataProvider implements MetadataProvider {
     public List<Synonym> getAllSynonyms(Connection connection, String catalog, String schema) throws SQLException {
         // Private synonyms of the schema, plus PUBLIC synonyms pointing into it — all
         // PUBLIC synonyms would pull in thousands of SYS/dictionary aliases.
-        // The target type comes from ALL_OBJECTS; synonyms over a DB link point to a
+        // The target type comes from OBJECTS; synonyms over a DB link point to a
         // remote object, so they are not joined. Object types outside the synonym
         // namespace (INDEX, PACKAGE BODY, partitions, ...) can share the target's name
         // and are excluded.
-        String sql = """
+        String sql = dictionary("""
                 SELECT s.OWNER, s.SYNONYM_NAME, s.TABLE_OWNER, s.TABLE_NAME, s.DB_LINK, o.OBJECT_TYPE
-                FROM ALL_SYNONYMS s
-                LEFT JOIN ALL_OBJECTS o
+                FROM {SYNONYMS} s
+                LEFT JOIN {OBJECTS} o
                     ON s.DB_LINK IS NULL
                     AND o.OWNER = s.TABLE_OWNER
                     AND o.OBJECT_NAME = s.TABLE_NAME
@@ -226,7 +371,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                         'PROCEDURE', 'FUNCTION', 'PACKAGE', 'TYPE', 'JAVA CLASS')
                 WHERE s.OWNER = ? OR (s.OWNER = 'PUBLIC' AND s.TABLE_OWNER = ?)
                 ORDER BY s.OWNER, s.SYNONYM_NAME
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         Map<String, SynonymRecord> synonyms = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -239,7 +384,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                     String targetOwner = rs.getString("TABLE_OWNER");
                     String objectType = rs.getString("OBJECT_TYPE");
                     String key = owner + "\u0001" + name;
-                    // A materialized view is listed in ALL_OBJECTS twice — as MATERIALIZED VIEW
+                    // A materialized view is listed in OBJECTS twice — as MATERIALIZED VIEW
                     // and as its container TABLE; keep the more specific one.
                     SynonymRecord existing = synonyms.get(key);
                     if (existing != null && !"MATERIALIZED VIEW".equals(objectType)) {
@@ -254,7 +399,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read synonyms from ALL_SYNONYMS: {}", e.getMessage());
+            LOGGER.debug("Could not read synonyms from {}: {}", view("SYNONYMS"), e.getMessage());
             return List.of();
         }
         return List.copyOf(synonyms.values());
@@ -263,42 +408,39 @@ public class OracleMetadataProvider implements MetadataProvider {
 
     @Override
     public List<Partition> getAllPartitions(Connection connection, String catalog, String schema) throws SQLException {
-        // Oracle exposes partitioning via ALL_TAB_PARTITIONS / ALL_TAB_SUBPARTITIONS
-        // plus
-        // ALL_PART_TABLES (carrying the partitioning_type, sub-partitioning_type,
-        // partition_count)
-        // and ALL_PART_KEY_COLUMNS (the partition key columns).
-        // We emit one Partition per ALL_TAB_PARTITIONS row plus one per
-        // ALL_TAB_SUBPARTITIONS row.
-        String partitionSql = """
+        // Oracle exposes partitioning via TAB_PARTITIONS / TAB_SUBPARTITIONS plus PART_TABLES
+        // (carrying the partitioning_type, sub-partitioning_type, partition_count) and
+        // PART_KEY_COLUMNS (the partition key columns). We emit one Partition per TAB_PARTITIONS
+        // row plus one per TAB_SUBPARTITIONS row.
+        String partitionSql = dictionary("""
                 SELECT atp.TABLE_NAME, atp.PARTITION_NAME, atp.PARTITION_POSITION,
                         atp.HIGH_VALUE, atp.NUM_ROWS,
                         apt.PARTITIONING_TYPE, apt.SUBPARTITIONING_TYPE,
                         (SELECT LISTAGG(akc.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY akc.COLUMN_POSITION)
-                        FROM ALL_PART_KEY_COLUMNS akc
+                        FROM {PART_KEY_COLUMNS} akc
                         WHERE akc.OWNER = atp.TABLE_OWNER AND akc.NAME = atp.TABLE_NAME) AS PART_KEY,
                         (SELECT LISTAGG(askc.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY askc.COLUMN_POSITION)
-                        FROM ALL_SUBPART_KEY_COLUMNS askc
+                        FROM {SUBPART_KEY_COLUMNS} askc
                         WHERE askc.OWNER = atp.TABLE_OWNER AND askc.NAME = atp.TABLE_NAME) AS SUBPART_KEY
-                FROM ALL_TAB_PARTITIONS atp
-                JOIN ALL_PART_TABLES apt
+                FROM {TAB_PARTITIONS} atp
+                JOIN {PART_TABLES} apt
                     ON apt.OWNER = atp.TABLE_OWNER AND apt.TABLE_NAME = atp.TABLE_NAME
                 WHERE atp.TABLE_OWNER = ?
                 ORDER BY atp.TABLE_NAME, atp.PARTITION_POSITION
-                """;
-        String subPartitionSql = """
+                """);
+        String subPartitionSql = dictionary("""
                 SELECT atsp.TABLE_NAME, atsp.PARTITION_NAME, atsp.SUBPARTITION_NAME,
                         atsp.SUBPARTITION_POSITION, atsp.HIGH_VALUE, atsp.NUM_ROWS,
                         apt.SUBPARTITIONING_TYPE,
                         (SELECT LISTAGG(askc.COLUMN_NAME, ',') WITHIN GROUP (ORDER BY askc.COLUMN_POSITION)
-                        FROM ALL_SUBPART_KEY_COLUMNS askc
+                        FROM {SUBPART_KEY_COLUMNS} askc
                         WHERE askc.OWNER = atsp.TABLE_OWNER AND askc.NAME = atsp.TABLE_NAME) AS SUBPART_KEY
-                FROM ALL_TAB_SUBPARTITIONS atsp
-                JOIN ALL_PART_TABLES apt
+                FROM {TAB_SUBPARTITIONS} atsp
+                JOIN {PART_TABLES} apt
                     ON apt.OWNER = atsp.TABLE_OWNER AND apt.TABLE_NAME = atsp.TABLE_NAME
                 WHERE atsp.TABLE_OWNER = ?
                 ORDER BY atsp.TABLE_NAME, atsp.PARTITION_NAME, atsp.SUBPARTITION_POSITION
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<Partition> partitions = new ArrayList<>();
         Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
@@ -394,13 +536,13 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public List<UniqueConstraint> getAllUniqueConstraints(Connection connection, String catalog, String schema)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, cc.COLUMN_NAME, cc.POSITION
-                FROM ALL_CONSTRAINTS c
-                JOIN ALL_CONS_COLUMNS cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+                FROM {CONSTRAINTS} c
+                JOIN {CONS_COLUMNS} cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
                 WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'U'
                 ORDER BY c.TABLE_NAME, c.CONSTRAINT_NAME, cc.POSITION
-                """;
+                """);
         return readUniqueConstraints(connection, sql, schema, null);
     }
 
@@ -408,13 +550,13 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public List<UniqueConstraint> getUniqueConstraints(Connection connection, String catalog, String schema,
             String tableName) throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, cc.COLUMN_NAME, cc.POSITION
-                FROM ALL_CONSTRAINTS c
-                JOIN ALL_CONS_COLUMNS cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+                FROM {CONSTRAINTS} c
+                JOIN {CONS_COLUMNS} cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
                 WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'U' AND c.TABLE_NAME = ?
                 ORDER BY c.CONSTRAINT_NAME, cc.POSITION
-                """;
+                """);
         return readUniqueConstraints(connection, sql, schema, tableName);
     }
 
@@ -422,13 +564,13 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<PrimaryKey>> getAllPrimaryKeys(Connection connection, String catalog, String schema)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, cc.COLUMN_NAME, cc.POSITION
-                FROM ALL_CONSTRAINTS c
-                JOIN ALL_CONS_COLUMNS cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+                FROM {CONSTRAINTS} c
+                JOIN {CONS_COLUMNS} cc ON c.OWNER = cc.OWNER AND c.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
                 WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'P'
                 ORDER BY c.TABLE_NAME, cc.POSITION
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         Map<String, PkBuilder> pkMap = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -456,19 +598,19 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<ImportedKey>> getAllImportedKeys(Connection connection, String catalog, String schema)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT fk.CONSTRAINT_NAME AS FK_NAME, fk.TABLE_NAME AS FK_TABLE,
                         fk_col.COLUMN_NAME AS FK_COLUMN, pk.TABLE_NAME AS PK_TABLE, pk.OWNER AS PK_SCHEMA, fk.OWNER AS FK_SCHEMA,
                         pk_col.COLUMN_NAME AS PK_COLUMN, fk_col.POSITION AS KEY_SEQ,
                         fk.DELETE_RULE, fk.DEFERRABLE, fk.DEFERRED, pk.CONSTRAINT_NAME AS PK_NAME
-                FROM ALL_CONSTRAINTS fk
-                JOIN ALL_CONS_COLUMNS fk_col ON fk.OWNER = fk_col.OWNER AND fk.CONSTRAINT_NAME = fk_col.CONSTRAINT_NAME
-                JOIN ALL_CONSTRAINTS pk ON fk.R_OWNER = pk.OWNER AND fk.R_CONSTRAINT_NAME = pk.CONSTRAINT_NAME
-                JOIN ALL_CONS_COLUMNS pk_col ON pk.OWNER = pk_col.OWNER AND pk.CONSTRAINT_NAME = pk_col.CONSTRAINT_NAME
+                FROM {CONSTRAINTS} fk
+                JOIN {CONS_COLUMNS} fk_col ON fk.OWNER = fk_col.OWNER AND fk.CONSTRAINT_NAME = fk_col.CONSTRAINT_NAME
+                JOIN {CONSTRAINTS} pk ON fk.R_OWNER = pk.OWNER AND fk.R_CONSTRAINT_NAME = pk.CONSTRAINT_NAME
+                JOIN {CONS_COLUMNS} pk_col ON pk.OWNER = pk_col.OWNER AND pk.CONSTRAINT_NAME = pk_col.CONSTRAINT_NAME
                     AND fk_col.POSITION = pk_col.POSITION
                 WHERE fk.OWNER = ? AND fk.CONSTRAINT_TYPE = 'R'
                 ORDER BY fk.TABLE_NAME, fk.CONSTRAINT_NAME, fk_col.POSITION
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<ImportedKey> importedKeys = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -488,19 +630,19 @@ public class OracleMetadataProvider implements MetadataProvider {
             throws SQLException {
         // Symmetric to getAllImportedKeys: FK entries whose referenced (R_OWNER) side
         // is the given schema.
-        String sql = """
+        String sql = dictionary("""
                 SELECT fk.CONSTRAINT_NAME AS FK_NAME, fk.TABLE_NAME AS FK_TABLE,
                         fk_col.COLUMN_NAME AS FK_COLUMN, pk.TABLE_NAME AS PK_TABLE, pk.OWNER AS PK_SCHEMA, fk.OWNER AS FK_SCHEMA,
                         pk_col.COLUMN_NAME AS PK_COLUMN, fk_col.POSITION AS KEY_SEQ,
                         fk.DELETE_RULE, fk.DEFERRABLE, fk.DEFERRED, pk.CONSTRAINT_NAME AS PK_NAME
-                FROM ALL_CONSTRAINTS fk
-                JOIN ALL_CONS_COLUMNS fk_col ON fk.OWNER = fk_col.OWNER AND fk.CONSTRAINT_NAME = fk_col.CONSTRAINT_NAME
-                JOIN ALL_CONSTRAINTS pk ON fk.R_OWNER = pk.OWNER AND fk.R_CONSTRAINT_NAME = pk.CONSTRAINT_NAME
-                JOIN ALL_CONS_COLUMNS pk_col ON pk.OWNER = pk_col.OWNER AND pk.CONSTRAINT_NAME = pk_col.CONSTRAINT_NAME
+                FROM {CONSTRAINTS} fk
+                JOIN {CONS_COLUMNS} fk_col ON fk.OWNER = fk_col.OWNER AND fk.CONSTRAINT_NAME = fk_col.CONSTRAINT_NAME
+                JOIN {CONSTRAINTS} pk ON fk.R_OWNER = pk.OWNER AND fk.R_CONSTRAINT_NAME = pk.CONSTRAINT_NAME
+                JOIN {CONS_COLUMNS} pk_col ON pk.OWNER = pk_col.OWNER AND pk.CONSTRAINT_NAME = pk_col.CONSTRAINT_NAME
                     AND fk_col.POSITION = pk_col.POSITION
                 WHERE fk.R_OWNER = ? AND fk.CONSTRAINT_TYPE = 'R'
                 ORDER BY pk.TABLE_NAME, fk.CONSTRAINT_NAME, fk_col.POSITION
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<ImportedKey> exportedKeys = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -519,15 +661,15 @@ public class OracleMetadataProvider implements MetadataProvider {
     public Optional<List<IndexInfo>> getAllIndexInfo(Connection connection, String catalog, String schema)
             throws SQLException {
         // COLUMN_EXPRESSION is a LONG: it comes last and is read last
-        String sql = """
+        String sql = dictionary("""
                 SELECT i.INDEX_NAME, i.INDEX_TYPE, i.TABLE_NAME, i.UNIQUENESS,
                         ic.COLUMN_NAME, ic.COLUMN_POSITION, ic.DESCEND, ie.COLUMN_EXPRESSION
-                FROM ALL_INDEXES i
-                JOIN ALL_IND_COLUMNS ic ON i.OWNER = ic.INDEX_OWNER AND i.INDEX_NAME = ic.INDEX_NAME
-                LEFT JOIN ALL_IND_EXPRESSIONS ie ON ie.INDEX_OWNER = ic.INDEX_OWNER
+                FROM {INDEXES} i
+                JOIN {IND_COLUMNS} ic ON i.OWNER = ic.INDEX_OWNER AND i.INDEX_NAME = ic.INDEX_NAME
+                LEFT JOIN {IND_EXPRESSIONS} ie ON ie.INDEX_OWNER = ic.INDEX_OWNER
                         AND ie.INDEX_NAME = ic.INDEX_NAME AND ie.COLUMN_POSITION = ic.COLUMN_POSITION
                 WHERE i.TABLE_OWNER = ? ORDER BY i.TABLE_NAME, i.INDEX_NAME, ic.COLUMN_POSITION
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         Map<String, List<IndexInfoItem>> tableIndexes = new LinkedHashMap<>();
         Map<String, TableReference> tableRefs = new LinkedHashMap<>();
@@ -600,9 +742,9 @@ public class OracleMetadataProvider implements MetadataProvider {
 
         // Try TEXT_VC first (available in Oracle 12.2+)
         try {
-            String sql = """
-                    SELECT VIEW_NAME, TEXT_VC FROM ALL_VIEWS WHERE OWNER = ? ORDER BY VIEW_NAME
-                    """;
+            String sql = dictionary("""
+                    SELECT VIEW_NAME, TEXT_VC FROM {VIEWS} WHERE OWNER = ? ORDER BY VIEW_NAME
+                    """);
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 ps.setString(1, schemaName);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -625,9 +767,9 @@ public class OracleMetadataProvider implements MetadataProvider {
 
         // Fall back to TEXT column (LONG type, may have issues)
         try {
-            String sqlFallback = """
-                    SELECT VIEW_NAME, TEXT FROM ALL_VIEWS WHERE OWNER = ? ORDER BY VIEW_NAME
-                    """;
+            String sqlFallback = dictionary("""
+                    SELECT VIEW_NAME, TEXT FROM {VIEWS} WHERE OWNER = ? ORDER BY VIEW_NAME
+                    """);
             try (PreparedStatement ps = connection.prepareStatement(sqlFallback)) {
                 ps.setString(1, schemaName);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -650,7 +792,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read view definitions from ALL_VIEWS", e);
+            LOGGER.debug("Could not read view definitions from {}", view("VIEWS"), e);
         }
         return List.copyOf(views);
     }
@@ -659,17 +801,17 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public List<MaterializedView> getAllMaterializedViews(Connection connection, String catalog, String schema)
             throws SQLException {
-        // ALL_MVIEWS drives the list. Oracle also exposes REFRESH_MODE
+        // MVIEWS drives the list. Oracle also exposes REFRESH_MODE
         // ('DEMAND','COMMIT','NEVER')
         // and REFRESH_METHOD ('COMPLETE','FAST','FORCE','NEVER'); we report
         // REFRESH_METHOD since
         // that is what users normally think of when saying "refresh mode".
-        String sql = """
+        String sql = dictionary("""
                 SELECT MVIEW_NAME, QUERY, REFRESH_METHOD, LAST_REFRESH_DATE
-                FROM ALL_MVIEWS
+                FROM {MVIEWS}
                 WHERE OWNER = ?
                 ORDER BY MVIEW_NAME
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<MaterializedView> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -694,7 +836,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read materialized views from ALL_MVIEWS: {}", e.getMessage());
+            LOGGER.debug("Could not read materialized views from {}: {}", view("MVIEWS"), e.getMessage());
             return List.of();
         }
         return List.copyOf(result);
@@ -708,12 +850,12 @@ public class OracleMetadataProvider implements MetadataProvider {
         Map<String, String> sourceMap = loadOracleSources(connection, schemaName, "PROCEDURE");
         Map<String, Instant> lastDdlMap = loadOracleLastDdlTimes(connection, schemaName, "PROCEDURE");
 
-        String sql = """
+        String sql = dictionary("""
                 SELECT OBJECT_NAME, PROCEDURE_NAME
-                FROM ALL_PROCEDURES
+                FROM {PROCEDURES}
                 WHERE OWNER = ? AND OBJECT_TYPE = 'PROCEDURE'
                 ORDER BY OBJECT_NAME
-                """;
+                """);
         List<Procedure> procedures = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -744,12 +886,12 @@ public class OracleMetadataProvider implements MetadataProvider {
         Map<String, String> sourceMap = loadOracleSources(connection, schemaName, "FUNCTION");
         Map<String, Instant> lastDdlMap = loadOracleLastDdlTimes(connection, schemaName, "FUNCTION");
 
-        String sql = """
+        String sql = dictionary("""
                 SELECT OBJECT_NAME
-                FROM ALL_PROCEDURES
+                FROM {PROCEDURES}
                 WHERE OWNER = ? AND OBJECT_TYPE = 'FUNCTION'
                 ORDER BY OBJECT_NAME
-                """;
+                """);
         List<Function> functions = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -774,14 +916,14 @@ public class OracleMetadataProvider implements MetadataProvider {
 
 
     private Map<String, Instant> loadOracleLastDdlTimes(Connection connection, String schemaName, String objectType) {
-        // ALL_OBJECTS.LAST_DDL_TIME is the canonical source for "when was this PL/SQL
+        // OBJECTS.LAST_DDL_TIME is the canonical source for "when was this PL/SQL
         // object
         // last changed"; a single bulk query covers the whole schema.
-        String sql = """
+        String sql = dictionary("""
                 SELECT OBJECT_NAME, LAST_DDL_TIME
-                FROM ALL_OBJECTS
+                FROM {OBJECTS}
                 WHERE OWNER = ? AND OBJECT_TYPE = ?
-                """;
+                """);
         Map<String, Instant> result = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -796,7 +938,8 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read LAST_DDL_TIME for {} from ALL_OBJECTS: {}", objectType, e.getMessage());
+            LOGGER.debug("Could not read LAST_DDL_TIME for {} from {}: {}", objectType, view("OBJECTS"),
+                    e.getMessage());
             return Map.of();
         }
         return result;
@@ -804,13 +947,13 @@ public class OracleMetadataProvider implements MetadataProvider {
 
 
     private Map<String, String> loadOracleSources(Connection connection, String schemaName, String type) {
-        // Aggregate source lines per object from ALL_SOURCE.
-        String sql = """
+        // Aggregate source lines per object from SOURCE.
+        String sql = dictionary("""
                 SELECT NAME, TEXT
-                FROM ALL_SOURCE
+                FROM {SOURCE}
                 WHERE OWNER = ? AND TYPE = ?
                 ORDER BY NAME, LINE
-                """;
+                """);
         Map<String, StringBuilder> byName = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -823,7 +966,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read ALL_SOURCE for type {}: {}", type, e.getMessage());
+            LOGGER.debug("Could not read {} for type {}: {}", view("SOURCE"), type, e.getMessage());
             return Map.of();
         }
         Map<String, String> result = new LinkedHashMap<>();
@@ -855,14 +998,14 @@ public class OracleMetadataProvider implements MetadataProvider {
 
     private Map<String, List<ProcedureColumn>> loadOracleProcedureColumns(Connection connection, String schemaName)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT a.OBJECT_NAME, a.ARGUMENT_NAME, a.IN_OUT, a.DATA_TYPE,
                         a.POSITION, a.DATA_PRECISION, a.DATA_SCALE
-                FROM ALL_ARGUMENTS a
-                JOIN ALL_PROCEDURES p ON a.OBJECT_ID = p.OBJECT_ID AND a.SUBPROGRAM_ID = p.SUBPROGRAM_ID
+                FROM {ARGUMENTS} a
+                JOIN {PROCEDURES} p ON a.OBJECT_ID = p.OBJECT_ID AND a.SUBPROGRAM_ID = p.SUBPROGRAM_ID
                 WHERE a.OWNER = ? AND p.OBJECT_TYPE = 'PROCEDURE' AND a.POSITION > 0
                 ORDER BY a.OBJECT_NAME, a.POSITION
-                """;
+                """);
         Map<String, List<ProcedureColumn>> result = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -897,14 +1040,14 @@ public class OracleMetadataProvider implements MetadataProvider {
 
     private Map<String, List<FunctionColumn>> loadOracleFunctionColumns(Connection connection, String schemaName)
             throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT a.OBJECT_NAME, a.ARGUMENT_NAME, a.IN_OUT, a.DATA_TYPE,
                         a.POSITION, a.DATA_PRECISION, a.DATA_SCALE
-                FROM ALL_ARGUMENTS a
-                JOIN ALL_PROCEDURES p ON a.OBJECT_ID = p.OBJECT_ID AND a.SUBPROGRAM_ID = p.SUBPROGRAM_ID
+                FROM {ARGUMENTS} a
+                JOIN {PROCEDURES} p ON a.OBJECT_ID = p.OBJECT_ID AND a.SUBPROGRAM_ID = p.SUBPROGRAM_ID
                 WHERE a.OWNER = ? AND p.OBJECT_TYPE = 'FUNCTION'
                 ORDER BY a.OBJECT_NAME, a.POSITION
-                """;
+                """);
         Map<String, List<FunctionColumn>> result = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -1050,7 +1193,7 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
     /**
-     * When a key is checked, from {@code ALL_CONSTRAINTS.DEFERRABLE} ({@code DEFERRABLE} or
+     * When a key is checked, from {@code CONSTRAINTS.DEFERRABLE} ({@code DEFERRABLE} or
      * {@code NOT DEFERRABLE}) and {@code DEFERRED} ({@code DEFERRED} or {@code IMMEDIATE}).
      */
     static ImportedKey.Deferrability deferrability(String deferrable, String deferred) {
@@ -1087,19 +1230,19 @@ public class OracleMetadataProvider implements MetadataProvider {
             throws SQLException {
         String sql;
         if (tableName != null) {
-            sql = """
+            sql = dictionary("""
                     SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, c.SEARCH_CONDITION_VC
-                    FROM ALL_CONSTRAINTS c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
+                    FROM {CONSTRAINTS} c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
                     AND NOT REGEXP_LIKE(c.SEARCH_CONDITION_VC, '%s') AND c.TABLE_NAME = ?
                     ORDER BY c.CONSTRAINT_NAME
-                    """.formatted(NOT_NULL_CONDITION);
+                    """).formatted(NOT_NULL_CONDITION);
         } else {
-            sql = """
+            sql = dictionary("""
                     SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, c.SEARCH_CONDITION_VC
-                    FROM ALL_CONSTRAINTS c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
+                    FROM {CONSTRAINTS} c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
                     AND NOT REGEXP_LIKE(c.SEARCH_CONDITION_VC, '%s')
                     ORDER BY c.TABLE_NAME, c.CONSTRAINT_NAME
-                    """.formatted(NOT_NULL_CONDITION);
+                    """).formatted(NOT_NULL_CONDITION);
         }
         List<CheckConstraint> constraints = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -1129,18 +1272,18 @@ public class OracleMetadataProvider implements MetadataProvider {
             String tableName) throws SQLException {
         String sql;
         if (tableName != null) {
-            sql = """
+            sql = dictionary("""
                     SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, c.SEARCH_CONDITION
-                    FROM ALL_CONSTRAINTS c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
+                    FROM {CONSTRAINTS} c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
                     AND c.TABLE_NAME = ?
                     ORDER BY c.CONSTRAINT_NAME
-                    """;
+                    """);
         } else {
-            sql = """
+            sql = dictionary("""
                     SELECT c.CONSTRAINT_NAME, c.TABLE_NAME, c.SEARCH_CONDITION
-                    FROM ALL_CONSTRAINTS c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
+                    FROM {CONSTRAINTS} c WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'C'
                     ORDER BY c.TABLE_NAME, c.CONSTRAINT_NAME
-                    """;
+                    """);
         }
         List<CheckConstraint> constraints = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -1308,12 +1451,12 @@ public class OracleMetadataProvider implements MetadataProvider {
     public List<UserDefinedType> getAllUserDefinedTypes(Connection connection, String catalog, String schema)
             throws SQLException {
         String schemaName = resolveSchema(schema, connection);
-        String sql = """
+        String sql = dictionary("""
                 SELECT TYPE_NAME, TYPECODE, SUPERTYPE_NAME
-                FROM ALL_TYPES
+                FROM {TYPES}
                 WHERE OWNER = ?
                 ORDER BY TYPE_NAME
-                """;
+                """);
         List<UserDefinedType> types = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
@@ -1350,26 +1493,24 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<TablePrivilege>> getAllTablePrivileges(Connection connection, String catalog,
             String schemaPattern, String tableNamePattern) throws SQLException {
-        // ALL_TAB_PRIVS sees grants regardless of the current user — PUBLIC, role
-        // grants,
-        // and grants made by others are all returned. JDBC's getTablePrivileges only
-        // returns direct grants to the connected user.
-        // ALL_TAB_PRIVS covers every object type — scope to table-like objects;
-        // everything else is reported via getAllObjectPrivileges.
-        StringBuilder sql = new StringBuilder("""
-                SELECT TABLE_SCHEMA, TABLE_NAME, GRANTOR, GRANTEE, PRIVILEGE, GRANTABLE
-                FROM ALL_TAB_PRIVS t
-                WHERE TABLE_SCHEMA = ?
-                    AND EXISTS (SELECT 1 FROM ALL_OBJECTS o WHERE o.OWNER = t.TABLE_SCHEMA
+        // DBA_TAB_PRIVS holds every grant of the database; ALL_TAB_PRIVS those the user may see: on
+        // its own objects, by it or to it, to PUBLIC or to a role it holds. JDBC's getTablePrivileges
+        // only returns direct grants to the connected user. The view covers every object type —
+        // scope to table-like objects; everything else is reported via getAllObjectPrivileges.
+        StringBuilder sql = new StringBuilder(dictionary("""
+                SELECT t.TABLE_NAME, t.GRANTOR, t.GRANTEE, t.PRIVILEGE, t.GRANTABLE
+                FROM {TAB_PRIVS} t
+                WHERE t.{PRIVS_OWNER} = ?
+                    AND EXISTS (SELECT 1 FROM {OBJECTS} o WHERE o.OWNER = t.{PRIVS_OWNER}
                         AND o.OBJECT_NAME = t.TABLE_NAME
                         AND o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW'))
-                """);
+                """));
         boolean hasTableFilter = tableNamePattern != null && !tableNamePattern.isBlank()
                 && !"%".equals(tableNamePattern);
         if (hasTableFilter) {
-            sql.append("  AND TABLE_NAME LIKE ?\n");
+            sql.append("  AND t.TABLE_NAME LIKE ?\n");
         }
-        sql.append("ORDER BY TABLE_NAME, PRIVILEGE, GRANTEE");
+        sql.append("ORDER BY t.TABLE_NAME, t.PRIVILEGE, t.GRANTEE");
 
         String schemaName = resolveSchema(schemaPattern, connection);
         List<TablePrivilege> result = new ArrayList<>();
@@ -1394,7 +1535,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read table privileges from ALL_TAB_PRIVS: {}", e.getMessage());
+            LOGGER.debug("Could not read table privileges from {}: {}", view("TAB_PRIVS"), e.getMessage());
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1404,18 +1545,18 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
             Connection connection, String catalog, String schema) throws SQLException {
-        // Non-table objects from ALL_TAB_PRIVS: procedures, functions, packages,
-        // sequences, types, directories, ... (bodies excluded).
-        String sql = """
+        // Non-table objects from TAB_PRIVS: procedures, functions, packages, sequences, types,
+        // directories, ... (bodies excluded).
+        String sql = dictionary("""
                 SELECT DISTINCT t.TABLE_NAME AS OBJECT_NAME, o.OBJECT_TYPE, t.GRANTOR, t.GRANTEE,
                         t.PRIVILEGE, t.GRANTABLE
-                FROM ALL_TAB_PRIVS t
-                JOIN ALL_OBJECTS o ON o.OWNER = t.TABLE_SCHEMA AND o.OBJECT_NAME = t.TABLE_NAME
-                WHERE t.TABLE_SCHEMA = ?
+                FROM {TAB_PRIVS} t
+                JOIN {OBJECTS} o ON o.OWNER = t.{PRIVS_OWNER} AND o.OBJECT_NAME = t.TABLE_NAME
+                WHERE t.{PRIVS_OWNER} = ?
                     AND o.OBJECT_TYPE NOT IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')
                     AND o.OBJECT_TYPE NOT LIKE '%BODY'
                 ORDER BY o.OBJECT_TYPE, OBJECT_NAME, t.PRIVILEGE, t.GRANTEE
-                """;
+                """);
         String schemaName = resolveSchema(schema, connection);
         List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -1437,12 +1578,12 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<ColumnPrivilege>> getColumnPrivileges(Connection connection, String catalog, String schema,
             String tableName, String columnNamePattern) throws SQLException {
-        // ALL_COL_PRIVS is the column-level equivalent of ALL_TAB_PRIVS.
-        StringBuilder sql = new StringBuilder("""
-                SELECT OWNER, TABLE_NAME, COLUMN_NAME, GRANTOR, GRANTEE, PRIVILEGE, GRANTABLE
-                FROM ALL_COL_PRIVS
-                WHERE OWNER = ? AND TABLE_NAME = ?
-                """);
+        // COL_PRIVS is the column-level equivalent of TAB_PRIVS.
+        StringBuilder sql = new StringBuilder(dictionary("""
+                SELECT TABLE_NAME, COLUMN_NAME, GRANTOR, GRANTEE, PRIVILEGE, GRANTABLE
+                FROM {COL_PRIVS}
+                WHERE {PRIVS_OWNER} = ? AND TABLE_NAME = ?
+                """));
         boolean hasColumnFilter = columnNamePattern != null && !columnNamePattern.isBlank()
                 && !"%".equals(columnNamePattern);
         if (hasColumnFilter) {
@@ -1475,7 +1616,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read column privileges from ALL_COL_PRIVS: {}", e.getMessage());
+            LOGGER.debug("Could not read column privileges from {}: {}", view("COL_PRIVS"), e.getMessage());
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1486,15 +1627,15 @@ public class OracleMetadataProvider implements MetadataProvider {
     public Optional<List<PseudoColumn>> getAllPseudoColumns(Connection connection, String catalog, String schemaPattern,
             String tableNamePattern, String columnNamePattern) throws SQLException {
         // Oracle's JDBC driver returns an empty pseudo-column set for most objects.
-        // ALL_TAB_COLS with HIDDEN_COLUMN='YES' surfaces Oracle-specific pseudo columns
+        // TAB_COLS with HIDDEN_COLUMN='YES' surfaces Oracle-specific pseudo columns
         // (ROWID of index-organized tables, virtual columns, system-generated identity
         // tracking columns, etc.) that never show up via getPseudoColumns.
-        StringBuilder sql = new StringBuilder("""
+        StringBuilder sql = new StringBuilder(dictionary("""
                 SELECT c.OWNER, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.DATA_LENGTH,
                         c.DATA_PRECISION, c.DATA_SCALE, c.NULLABLE
-                FROM ALL_TAB_COLS c
+                FROM {TAB_COLS} c
                 WHERE c.HIDDEN_COLUMN = 'YES' AND c.OWNER = ?
-                """);
+                """));
         boolean hasTableFilter = tableNamePattern != null && !tableNamePattern.isBlank()
                 && !"%".equals(tableNamePattern);
         if (hasTableFilter) {
@@ -1547,7 +1688,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read pseudo columns from ALL_TAB_COLS: {}", e.getMessage());
+            LOGGER.debug("Could not read pseudo columns from {}: {}", view("TAB_COLS"), e.getMessage());
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1612,7 +1753,7 @@ public class OracleMetadataProvider implements MetadataProvider {
     private static final Set<String> TEXT_TYPES = Set.of("CHAR", "NCHAR", "VARCHAR", "VARCHAR2", "NVARCHAR2");
 
     /**
-     * The columns of a schema from {@code ALL_TAB_COLS}. A text column has its length in characters, as
+     * The columns of a schema from {@code TAB_COLS}. A text column has its length in characters, as
      * Oracle's JDBC driver reports it: {@code DATA_LENGTH} counts bytes, four for each character of a
      * {@code VARCHAR2 (n CHAR)} in AL32UTF8.
      */
@@ -1620,15 +1761,15 @@ public class OracleMetadataProvider implements MetadataProvider {
     public Optional<List<org.eclipse.daanse.sql.model.schema.ColumnDefinition>> getAllColumnDefinitions(
             Connection connection, String catalog, String schemaPattern, String tableNamePattern,
             String columnNamePattern) throws SQLException {
-        String sql = """
+        String sql = dictionary("""
                 SELECT t.OWNER, t.TABLE_NAME, t.COLUMN_NAME, t.DATA_TYPE, t.DATA_LENGTH, t.CHAR_LENGTH,
                         t.DATA_PRECISION, t.DATA_SCALE, t.NULLABLE, t.DATA_DEFAULT, t.COLUMN_ID, c.COMMENTS
-                FROM ALL_TAB_COLS t
-                LEFT JOIN ALL_COL_COMMENTS c
+                FROM {TAB_COLS} t
+                LEFT JOIN {COL_COMMENTS} c
                         ON c.OWNER = t.OWNER AND c.TABLE_NAME = t.TABLE_NAME AND c.COLUMN_NAME = t.COLUMN_NAME
                 WHERE t.OWNER = ? AND t.HIDDEN_COLUMN = 'NO'
                 ORDER BY t.OWNER, t.TABLE_NAME, t.COLUMN_ID
-                """;
+                """);
         String schemaName = resolveSchema(schemaPattern, connection);
         List<org.eclipse.daanse.sql.model.schema.ColumnDefinition> out = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -1717,15 +1858,18 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
-        // With plain read rights: the user's own memberships (USER_ROLE_PRIVS, those of PUBLIC among
-        // them) and those of the roles it holds, directly or through other roles (ROLE_ROLE_PRIVS).
+        // USER: the user's own memberships (USER_ROLE_PRIVS, those of PUBLIC among them) and those of
+        // the roles it holds, directly or through other roles (ROLE_ROLE_PRIVS); who else holds a
+        // role, the user does not see, even of a role it created.
+        String sql = scope == MetadataScope.DATABASE
+                ? "SELECT GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM DBA_ROLE_PRIVS ORDER BY 1, 2"
+                : """
+                        SELECT USERNAME AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM USER_ROLE_PRIVS
+                        UNION
+                        SELECT ROLE AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM ROLE_ROLE_PRIVS
+                        ORDER BY 1, 2""";
         List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement("""
-                SELECT USERNAME AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM USER_ROLE_PRIVS
-                UNION
-                SELECT ROLE AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM ROLE_ROLE_PRIVS
-                ORDER BY 1, 2""");
-                ResultSet rs = ps.executeQuery()) {
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
                         rs.getString("GRANTEE"), rs.getString("GRANTED_ROLE"),
@@ -1738,14 +1882,11 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
-        // With plain read rights: ALL_USERS names every user to every user; the roles are those the
-        // user holds, directly or through other roles.
         List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT USERNAME FROM ALL_USERS ORDER BY USERNAME");
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("USERNAME"), org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
+        try {
+            for (String user : userNames(connection)) {
+                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(user,
+                        org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
             }
         } catch (SQLException e) {
             return Optional.empty();
@@ -1758,19 +1899,20 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
     /**
-     * The roles the current user holds: granted to it or to PUBLIC (USER_ROLE_PRIVS), and those
-     * granted to these roles in turn (ROLE_ROLE_PRIVS, which shows the roles the user has access to).
+     * In {@link MetadataScope#USER} the roles the current user holds: granted to it or to PUBLIC
+     * ({@code USER_ROLE_PRIVS}), and those granted to these roles in turn ({@code ROLE_ROLE_PRIVS},
+     * which shows the roles the user has access to).
      */
-    private static List<String> roleNames(Connection connection) throws SQLException {
-        List<String> roles = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement("""
+    private List<String> roleNames(Connection connection) throws SQLException {
+        String sql = scope == MetadataScope.DATABASE ? "SELECT ROLE FROM DBA_ROLES ORDER BY 1" : """
                 SELECT GRANTED_ROLE AS ROLE FROM USER_ROLE_PRIVS
                 UNION
                 SELECT ROLE FROM ROLE_ROLE_PRIVS
                 UNION
                 SELECT GRANTED_ROLE AS ROLE FROM ROLE_ROLE_PRIVS
-                ORDER BY 1""");
-                ResultSet rs = ps.executeQuery()) {
+                ORDER BY 1""";
+        List<String> roles = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 roles.add(rs.getString("ROLE"));
             }

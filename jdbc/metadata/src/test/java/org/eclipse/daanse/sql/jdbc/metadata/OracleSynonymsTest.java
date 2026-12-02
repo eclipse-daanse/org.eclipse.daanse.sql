@@ -31,6 +31,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.oracle.OracleContainer;
 
+/**
+ * The synonyms of a schema on Oracle, in a container: read in {@code MetadataScope.DATABASE} by the
+ * container's user, which may read the dictionary ({@code SELECT_CATALOG_ROLE}).
+ */
 @Testcontainers
 @EnabledIfSystemProperty(named = "integration.docker", matches = "true")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -51,6 +55,7 @@ class OracleSynonymsTest {
         try (Connection system = DriverManager.getConnection(CONTAINER.getJdbcUrl(), "system",
                 CONTAINER.getPassword()); Statement stmt = system.createStatement()) {
             stmt.execute("GRANT CREATE SYNONYM, CREATE PUBLIC SYNONYM, DROP PUBLIC SYNONYM, CREATE MATERIALIZED VIEW TO " + SCHEMA);
+            stmt.execute("GRANT SELECT_CATALOG_ROLE TO " + SCHEMA);
         }
         connection = DriverManager.getConnection(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(),
                 CONTAINER.getPassword());

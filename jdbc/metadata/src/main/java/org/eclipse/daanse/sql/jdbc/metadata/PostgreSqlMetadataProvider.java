@@ -19,16 +19,25 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.model.schema.CatalogReference;
+import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
@@ -44,6 +53,7 @@ import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SequenceReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
 import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
@@ -74,11 +84,193 @@ import org.eclipse.daanse.sql.jdbc.record.schema.UserDefinedTypeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
 
 /**
- * The PostgreSql system-catalog/{@code information_schema} reader — the
- * {@link MetadataProvider} overrides extracted 1:1 from the SQL dialect (reading only,
- * no spelling).
+ * The PostgreSql system-catalog reader — the {@link MetadataProvider} overrides extracted 1:1
+ * from the SQL dialect (reading only, no spelling).
+ * <p>
+ * The system catalog shows every schema, relation, routine, role and access control list to every
+ * user, so every connection may read in {@link MetadataScope#DATABASE}: the whole database, the
+ * grants from the access control lists ({@code relacl}, {@code attacl}, {@code proacl}), the
+ * memberships from {@code pg_auth_members}. {@link MetadataScope#USER} reads the same catalog with
+ * the conditions {@code information_schema} applies: a schema the user may use ({@code USAGE}); in
+ * it a relation the user owns, through a role or itself, or holds a right on, a routine it owns or
+ * may execute, a sequence it owns or holds a right on, a type it may use; keys, constraints,
+ * indexes, triggers and partitions of these relations only, a foreign key only where both its
+ * tables are visible. The grants that concern the user, granted to or by a role it has or to
+ * {@code PUBLIC}; the memberships of the user and of the roles it has; these roles and the user.
+ * Routines may be executed by {@code PUBLIC} unless revoked, so every routine of a schema the user
+ * may use is visible.
+ * <p>
+ * Where a relation has no access control list, it has the default one: only its owner holds a right
+ * on it, and no grant is read.
  */
 public class PostgreSqlMetadataProvider implements MetadataProvider {
+
+    /**
+     * A condition of the scope in a query: {@code {VISIBLE_RELATION c n}} names the aliases of
+     * {@code pg_class} and {@code pg_namespace}.
+     */
+    private static final Pattern CONDITION = Pattern.compile("\\{([A-Z_]+)((?: [a-z_.]+)+)\\}");
+
+    /** The rights on a relation that make it visible, as {@code information_schema.tables} has them. */
+    private static final String RELATION_RIGHTS = "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER";
+
+    /** The rights on a column that make its relation visible. */
+    private static final String COLUMN_RIGHTS = "SELECT, INSERT, UPDATE, REFERENCES";
+
+    private final MetadataScope scope;
+
+    public PostgreSqlMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public PostgreSqlMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new PostgreSqlMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
+
+    /**
+     * {@code sql} with each condition of the scope written out: in {@link MetadataScope#DATABASE}
+     * {@code TRUE}, in {@link MetadataScope#USER} what makes the object visible to the user.
+     */
+    private String scoped(String sql) {
+        return CONDITION.matcher(sql).replaceAll(token -> Matcher
+                .quoteReplacement(condition(token.group(1), token.group(2).trim().split(" "))));
+    }
+
+    private String condition(String name, String[] alias) {
+        if (scope == MetadataScope.DATABASE) {
+            return "TRUE";
+        }
+        return switch (name) {
+        case "VISIBLE_SCHEMA" -> usable(alias[0]);
+        case "VISIBLE_RELATION" -> "(" + usable(alias[1]) + " AND " + relationGranted(alias[0]) + ")";
+        case "VISIBLE_ROUTINE" -> "(" + usable(alias[1]) + " AND (pg_has_role(" + alias[0]
+                + ".proowner, 'USAGE') OR has_function_privilege(" + alias[0] + ".oid, 'EXECUTE')))";
+        case "VISIBLE_SEQUENCE" -> "(" + usable(alias[1]) + " AND " + sequenceGranted(alias[0]) + ")";
+        case "VISIBLE_TYPE" -> "(" + usable(alias[1]) + " AND has_type_privilege(" + alias[0]
+                + ".oid, 'USAGE'))";
+        // A grant concerns the user where it is granted to PUBLIC, or to or by a role the user has.
+        case "CONCERNS_USER" -> "(CASE WHEN " + alias[0] + ".grantee = 0 THEN TRUE ELSE pg_has_role(" + alias[0]
+                + ".grantee, 'USAGE') END OR pg_has_role(" + alias[0] + ".grantor, 'USAGE'))";
+        case "HELD_ROLE" -> "pg_has_role(" + alias[0] + ", 'USAGE')";
+        default -> throw new IllegalArgumentException(name);
+        };
+    }
+
+    private static String usable(String namespace) {
+        return "has_schema_privilege(" + namespace + ".oid, 'USAGE')";
+    }
+
+    private static String relationGranted(String relation) {
+        return "(pg_has_role(" + relation + ".relowner, 'USAGE') OR has_table_privilege(" + relation + ".oid, '"
+                + RELATION_RIGHTS + "') OR has_any_column_privilege(" + relation + ".oid, '" + COLUMN_RIGHTS
+                + "'))";
+    }
+
+    /**
+     * A sequence the user owns or holds a right on. {@code has_sequence_privilege} fails on any other
+     * relation, and the planner may test the condition before a join narrows the rows to sequences.
+     */
+    private static String sequenceGranted(String sequence) {
+        return "(pg_has_role(" + sequence + ".relowner, 'USAGE') OR CASE WHEN " + sequence
+                + ".relkind = 'S' THEN has_sequence_privilege(" + sequence
+                + ".oid, 'SELECT, UPDATE, USAGE') ELSE FALSE END)";
+    }
+
+    @Override
+    public Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog)
+            throws SQLException {
+        // As the JDBC driver lists them: without the schemas of the temporary objects of other sessions.
+        String sql = scoped("""
+                SELECT n.nspname, current_database() AS catalog_name
+                FROM pg_namespace n
+                WHERE n.nspname <> 'pg_toast'
+                    AND (n.nspname !~ '^pg_temp_' OR n.nspname = (pg_catalog.current_schemas(true))[1])
+                    AND (n.nspname !~ '^pg_toast_temp_'
+                        OR n.nspname = replace((pg_catalog.current_schemas(true))[1], 'pg_temp_', 'pg_toast_temp_'))
+                    AND {VISIBLE_SCHEMA n}
+                ORDER BY n.nspname
+                """);
+        List<SchemaReference> schemas = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                schemas.add(new SchemaReference(Optional.of(new CatalogReference(rs.getString("catalog_name"))),
+                        rs.getString("nspname")));
+            }
+        }
+        return Optional.of(List.copyOf(schemas));
+    }
+
+    @Override
+    public Optional<List<TableDefinition>> getAllTableDefinitions(Connection connection, String catalog,
+            String schemaPattern, String tableNamePattern, String[] types) throws SQLException {
+        // The driver reads the system catalog, which shows every relation: USER keeps those the user
+        // may see.
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.empty();
+        }
+        Set<String> visible = visibleRelations(connection, schemaPattern);
+        return Optional.of(DriverMetadata
+                .tables(connection, catalog, schemaPattern, tableNamePattern, types, (s, t, c) -> null).stream()
+                .filter(table -> visible.contains(key(table.table()))).toList());
+    }
+
+    @Override
+    public Optional<List<ColumnDefinition>> getAllColumnDefinitions(Connection connection, String catalog,
+            String schemaPattern, String tableNamePattern, String columnNamePattern) throws SQLException {
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.empty();
+        }
+        Set<String> visible = visibleRelations(connection, schemaPattern);
+        return Optional.of(DriverMetadata
+                .columns(connection, catalog, schemaPattern, tableNamePattern, columnNamePattern, (s, t, c) -> null)
+                .stream().filter(column -> column.column().table().map(t -> visible.contains(key(t))).orElse(false))
+                .toList());
+    }
+
+    /**
+     * The relations the user may see: a table, view, materialized view or foreign table it owns or
+     * holds a right on, an index of such a table, a sequence it owns or holds a right on, a composite
+     * type it may use.
+     */
+    private static Set<String> visibleRelations(Connection connection, String schemaPattern) throws SQLException {
+        String sql = """
+                SELECT n.nspname, c.relname
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN pg_index ix ON ix.indexrelid = c.oid
+                LEFT JOIN pg_class t ON t.oid = ix.indrelid
+                WHERE n.nspname LIKE ? AND %s AND CASE
+                    WHEN c.relkind IN ('i', 'I') THEN %s
+                    WHEN c.relkind = 'S' THEN %s
+                    WHEN c.relkind = 'c' THEN has_type_privilege(c.reltype, 'USAGE')
+                    ELSE %s
+                END
+                """.formatted(usable("n"), relationGranted("t"), sequenceGranted("c"), relationGranted("c"));
+        Set<String> visible = new HashSet<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, schemaPattern == null ? "%" : schemaPattern);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    visible.add(rs.getString("nspname") + "\u0001" + rs.getString("relname"));
+                }
+            }
+        }
+        return visible;
+    }
+
+    private static String key(TableReference table) {
+        return table.schema().map(SchemaReference::name).orElse("") + "\u0001" + table.name();
+    }
 
 
     @Override
@@ -92,12 +284,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class c ON c.oid = t.tgrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 LEFT JOIN pg_proc p ON p.oid = t.tgfoid
-                WHERE NOT t.tgisinternal AND n.nspname = ?
+                WHERE NOT t.tgisinternal AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname, t.tgname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -121,12 +313,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class c ON c.oid = t.tgrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 LEFT JOIN pg_proc p ON p.oid = t.tgfoid
-                WHERE NOT t.tgisinternal AND n.nspname = ? AND c.relname = ?
+                WHERE NOT t.tgisinternal AND n.nspname = ? AND c.relname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY t.tgname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             ps.setString(2, tableName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -141,16 +333,22 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
 
     @Override
     public List<Sequence> getAllSequences(Connection connection, String catalog, String schema) throws SQLException {
+        // pg_sequence, not information_schema.sequences, which shows only the sequences the reader
+        // owns or holds a right on.
         String sql = """
-                SELECT sequence_name, start_value, increment, minimum_value, maximum_value,
-                        cycle_option, data_type
-                FROM information_schema.sequences
-                WHERE sequence_schema = ?
-                ORDER BY sequence_name
+                SELECT c.relname AS sequence_name, s.seqstart AS start_value, s.seqincrement AS increment,
+                        s.seqmin AS minimum_value, s.seqmax AS maximum_value,
+                        CASE WHEN s.seqcycle THEN 'YES' ELSE 'NO' END AS cycle_option,
+                        format_type(s.seqtypid, NULL) AS data_type
+                FROM pg_sequence s
+                JOIN pg_class c ON c.oid = s.seqrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = ? AND {VISIBLE_SEQUENCE c n}
+                ORDER BY c.relname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Sequence> sequences = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -198,13 +396,13 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class p ON p.oid = i.inhparent
                 JOIN pg_partitioned_table pt ON pt.partrelid = p.oid
                 JOIN pg_namespace np ON np.oid = p.relnamespace
-                WHERE np.nspname = ?
+                WHERE np.nspname = ? AND {VISIBLE_RELATION p np}
                 ORDER BY p.relname, c.relname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Partition> partitions = new ArrayList<>();
         Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -271,12 +469,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 FROM pg_constraint con
                 JOIN pg_class c ON c.oid = con.conrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE con.contype = 'c' AND n.nspname = ?
+                WHERE con.contype = 'c' AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname, con.conname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<CheckConstraint> constraints = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -303,12 +501,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 FROM pg_constraint con
                 JOIN pg_class c ON c.oid = con.conrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE con.contype = 'c' AND n.nspname = ? AND c.relname = ?
+                WHERE con.contype = 'c' AND n.nspname = ? AND c.relname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY con.conname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<CheckConstraint> constraints = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             ps.setString(2, tableName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -336,7 +534,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class c ON c.oid = con.conrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
-                WHERE con.contype = 'u' AND n.nspname = ?
+                WHERE con.contype = 'u' AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname, con.conname, ordinal
                 """;
         return readUniqueConstraints(connection, sql, schema, null);
@@ -352,7 +550,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class c ON c.oid = con.conrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
-                WHERE con.contype = 'u' AND n.nspname = ? AND c.relname = ?
+                WHERE con.contype = 'u' AND n.nspname = ? AND c.relname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY con.conname, ordinal
                 """;
         return readUniqueConstraints(connection, sql, schema, tableName);
@@ -368,12 +566,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_class c ON c.oid = con.conrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
-                WHERE con.contype = 'p' AND n.nspname = ?
+                WHERE con.contype = 'p' AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname, ordinal
                 """;
         String schemaName = resolveSchema(schema, connection);
         Map<String, PkBuilder> pkMap = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -413,11 +611,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_attribute fk_att ON fk_att.attrelid = con.conrelid AND fk_att.attnum = cols.fk_attnum
                 JOIN pg_attribute pk_att ON pk_att.attrelid = con.confrelid AND pk_att.attnum = cols.pk_attnum
                 WHERE con.contype = 'f' AND fk_n.nspname = ?
+                        AND {VISIBLE_RELATION fk_class fk_n} AND {VISIBLE_RELATION pk_class pk_n}
                 ORDER BY fk_class.relname, con.conname, cols.ord
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<ImportedKey> importedKeys = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -449,11 +648,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_attribute fk_att ON fk_att.attrelid = con.conrelid AND fk_att.attnum = cols.fk_attnum
                 JOIN pg_attribute pk_att ON pk_att.attrelid = con.confrelid AND pk_att.attnum = cols.pk_attnum
                 WHERE con.contype = 'f' AND pk_n.nspname = ?
+                        AND {VISIBLE_RELATION fk_class fk_n} AND {VISIBLE_RELATION pk_class pk_n}
                 ORDER BY pk_class.relname, con.conname, cols.ord
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<ImportedKey> exportedKeys = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -481,13 +681,13 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_am am ON am.oid = i_class.relam
                 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(ix.indkey)
-                WHERE n.nspname = ? AND NOT ix.indisprimary
+                WHERE n.nspname = ? AND NOT ix.indisprimary AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname, i_class.relname, ordinal
                 """;
         String schemaName = resolveSchema(schema, connection);
         Map<String, List<IndexInfoItem>> tableIndexes = new LinkedHashMap<>();
         Map<String, TableReference> tableRefs = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -548,12 +748,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 SELECT c.relname, pg_get_viewdef(c.oid, true) AS view_body
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.relkind = 'v' AND n.nspname = ?
+                WHERE c.relkind = 'v' AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<ViewDefinition> views = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -582,12 +782,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 SELECT c.relname, pg_get_viewdef(c.oid, true) AS view_body
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.relkind = 'm' AND n.nspname = ?
+                WHERE c.relkind = 'm' AND n.nspname = ? AND {VISIBLE_RELATION c n}
                 ORDER BY c.relname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<MaterializedView> mviews = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -621,12 +821,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_namespace n ON n.oid = p.pronamespace
                 JOIN pg_language l ON l.oid = p.prolang
                 LEFT JOIN pg_description d ON d.objoid = p.oid AND d.classoid = 'pg_proc'::regclass
-                WHERE n.nspname = ? AND p.prokind = 'p'
+                WHERE n.nspname = ? AND p.prokind = 'p' AND {VISIBLE_ROUTINE p n}
                 ORDER BY p.proname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Procedure> procedures = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             Map<String, List<PgParameter>> parameters = loadParameters(connection, schemaName, "p");
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -675,12 +875,12 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_namespace n ON n.oid = p.pronamespace
                 JOIN pg_language l ON l.oid = p.prolang
                 LEFT JOIN pg_description d ON d.objoid = p.oid AND d.classoid = 'pg_proc'::regclass
-                WHERE n.nspname = ? AND p.prokind = 'f'
+                WHERE n.nspname = ? AND p.prokind = 'f' AND {VISIBLE_ROUTINE p n}
                 ORDER BY p.proname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<Function> functions = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             Map<String, List<PgParameter>> parameters = loadParameters(connection, schemaName, "f");
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -723,7 +923,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
      * {@code RETURNS TABLE}, or of {@code proargtypes} where all are {@code IN}. A parameter
      * without a name has the empty one.
      */
-    private static Map<String, List<PgParameter>> loadParameters(Connection connection, String schemaName,
+    private Map<String, List<PgParameter>> loadParameters(Connection connection, String schemaName,
             String kind) throws SQLException {
         String sql = """
                 SELECT p.proname || '_' || p.oid AS specific_name, a.ord,
@@ -734,11 +934,11 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 CROSS JOIN LATERAL unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]))
                         WITH ORDINALITY AS a(type_oid, ord)
                 JOIN pg_type t ON t.oid = a.type_oid
-                WHERE n.nspname = ? AND p.prokind = ?
+                WHERE n.nspname = ? AND p.prokind = ? AND {VISIBLE_ROUTINE p n}
                 ORDER BY p.oid, a.ord
                 """;
         Map<String, List<PgParameter>> result = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             ps.setString(2, kind);
             try (ResultSet rs = ps.executeQuery()) {
@@ -835,14 +1035,14 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                         obj_description(t.oid, 'pg_type') AS remarks
                 FROM pg_type t
                 JOIN pg_namespace n ON n.oid = t.typnamespace
-                WHERE n.nspname = ?
+                WHERE n.nspname = ? AND {VISIBLE_TYPE t n}
                     AND t.typtype IN ('c', 'e', 'd')
                     AND NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.reltype = t.oid AND c.relkind IN ('r', 'v', 'm'))
                 ORDER BY t.typname
                 """;
         String schemaName = resolveSchema(schema, connection);
         List<UserDefinedType> types = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -984,7 +1184,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
             String tableName) throws SQLException {
         String schemaName = resolveSchema(schema, connection);
         Map<String, UcBuilder> ucMap = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             ps.setString(1, schemaName);
             if (tableName != null) {
                 ps.setString(2, tableName);
@@ -1079,24 +1279,28 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<TablePrivilege>> getAllTablePrivileges(Connection connection, String catalog,
             String schemaPattern, String tableNamePattern) throws SQLException {
-        // information_schema.table_privileges already expands role memberships and
-        // PUBLIC grants through the pg_catalog views, so it reports more than
-        // JDBC's getTablePrivileges alone.
+        // The access control list of each table, view, materialized view and foreign table, not
+        // information_schema.table_privileges, which shows only the grants to or by a role of the
+        // reader.
         StringBuilder sql = new StringBuilder("""
-                SELECT table_schema, table_name, grantor, grantee, privilege_type, is_grantable
-                FROM information_schema.table_privileges
-                WHERE table_schema = ?
+                SELECT c.relname AS table_name, pg_get_userbyid(a.grantor) AS grantor,
+                        CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+                        a.privilege_type, CASE WHEN a.is_grantable THEN 'YES' ELSE 'NO' END AS is_grantable
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
+                WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                    AND {VISIBLE_RELATION c n} AND {CONCERNS_USER a}
                 """);
         boolean hasTableFilter = tableNamePattern != null && !tableNamePattern.isBlank()
                 && !"%".equals(tableNamePattern);
         if (hasTableFilter) {
-            sql.append("  AND table_name LIKE ?\n");
+            sql.append("  AND c.relname LIKE ?\n");
         }
         sql.append("ORDER BY table_name, privilege_type, grantee");
 
         String schemaName = resolveSchema(schemaPattern, connection);
         List<TablePrivilege> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql.toString())) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql.toString()))) {
             ps.setString(1, schemaName);
             if (hasTableFilter) {
                 ps.setString(2, tableNamePattern);
@@ -1125,8 +1329,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
             Connection connection, String catalog, String schema) throws SQLException {
         // ACL-based privileges on non-table objects. aclexplode() skips NULL ACLs
-        // (implicit owner-only default) — matching information_schema behaviour is
-        // not required here; explicit grants are what matters.
+        // (implicit owner-only default): explicit grants are what matters.
         String schemaName = resolveSchema(schema, connection);
         List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result = new ArrayList<>();
 
@@ -1138,7 +1341,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                         CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
                         a.privilege_type, a.is_grantable
                 FROM pg_database d, aclexplode(d.datacl) a
-                WHERE d.datname = current_database()
+                WHERE d.datname = current_database() AND {CONCERNS_USER a}
                 """;
         readObjectPrivileges(connection, databaseSql, null, null, result);
 
@@ -1150,7 +1353,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                         a.privilege_type, a.is_grantable
                 FROM pg_proc p
                 JOIN pg_namespace n ON n.oid = p.pronamespace, aclexplode(p.proacl) a
-                WHERE n.nspname = ?
+                WHERE n.nspname = ? AND {VISIBLE_ROUTINE p n} AND {CONCERNS_USER a}
                 """;
         readObjectPrivileges(connection, routineSql, schemaName, schemaName, result);
 
@@ -1161,7 +1364,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                         a.privilege_type, a.is_grantable
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
-                WHERE c.relkind = 'S' AND n.nspname = ?
+                WHERE c.relkind = 'S' AND n.nspname = ? AND {VISIBLE_SEQUENCE c n} AND {CONCERNS_USER a}
                 """;
         readObjectPrivileges(connection, sequenceSql, schemaName, schemaName, result);
 
@@ -1169,10 +1372,10 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     }
 
 
-    private static void readObjectPrivileges(Connection connection, String sql, String parameter,
+    private void readObjectPrivileges(Connection connection, String sql, String parameter,
             String schemaName, List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result)
             throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql))) {
             if (parameter != null) {
                 ps.setString(1, parameter);
             }
@@ -1193,21 +1396,28 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<ColumnPrivilege>> getColumnPrivileges(Connection connection, String catalog, String schema,
             String tableName, String columnNamePattern) throws SQLException {
+        // The access control list of each column: the grants on the column itself, not those on
+        // its table, which information_schema.column_privileges repeats for every column.
         StringBuilder sql = new StringBuilder("""
-                SELECT column_name, grantor, grantee, privilege_type, is_grantable
-                FROM information_schema.column_privileges
-                WHERE table_schema = ? AND table_name = ?
+                SELECT att.attname AS column_name, pg_get_userbyid(a.grantor) AS grantor,
+                        CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+                        a.privilege_type, CASE WHEN a.is_grantable THEN 'YES' ELSE 'NO' END AS is_grantable
+                FROM pg_attribute att
+                JOIN pg_class c ON c.oid = att.attrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
+                WHERE n.nspname = ? AND c.relname = ? AND att.attnum > 0 AND NOT att.attisdropped
+                    AND {VISIBLE_RELATION c n} AND {CONCERNS_USER a}
                 """);
         boolean hasColumnFilter = columnNamePattern != null && !columnNamePattern.isBlank()
                 && !"%".equals(columnNamePattern);
         if (hasColumnFilter) {
-            sql.append("  AND column_name LIKE ?\n");
+            sql.append("  AND att.attname LIKE ?\n");
         }
         sql.append("ORDER BY column_name, privilege_type, grantee");
 
         String schemaName = resolveSchema(schema, connection);
         List<ColumnPrivilege> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql.toString())) {
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql.toString()))) {
             ps.setString(1, schemaName);
             ps.setString(2, tableName);
             if (hasColumnFilter) {
@@ -1290,7 +1500,8 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
-        // pg_auth_members: every membership edge incl. grantor and ADMIN OPTION.
+        // pg_auth_members: every membership edge incl. grantor and ADMIN OPTION; in USER those of
+        // the user and of the roles it has, as information_schema.applicable_roles has them.
         String sql = """
                 SELECT m.rolname AS grantee, r.rolname AS role_name,
                         g.rolname AS grantor, am.admin_option
@@ -1298,10 +1509,11 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 JOIN pg_roles r ON r.oid = am.roleid
                 JOIN pg_roles m ON m.oid = am.member
                 LEFT JOIN pg_roles g ON g.oid = am.grantor
+                WHERE {HELD_ROLE am.member}
                 ORDER BY grantee, role_name
                 """;
         List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql);
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql));
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
@@ -1316,10 +1528,11 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
-        // pg_roles is world-readable; rolcanlogin separates users from roles.
-        String sql = "SELECT rolname, rolcanlogin FROM pg_roles ORDER BY rolname";
+        // pg_roles is world-readable; rolcanlogin separates users from roles. In USER the user and
+        // the roles it has.
+        String sql = "SELECT rolname, rolcanlogin FROM pg_roles r WHERE {HELD_ROLE r.oid} ORDER BY rolname";
         List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(sql);
+        try (PreparedStatement ps = connection.prepareStatement(scoped(sql));
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("rolname"),

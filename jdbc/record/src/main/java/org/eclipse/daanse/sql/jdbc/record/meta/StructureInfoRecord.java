@@ -15,6 +15,7 @@ package org.eclipse.daanse.sql.jdbc.record.meta;
 
 import java.util.List;
 
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
@@ -61,7 +62,25 @@ public record StructureInfoRecord(
         List<ObjectPrivilege> objectPrivileges,
         List<RoleMembership> roleMemberships,
         List<DatabasePrincipal> principals,
-        List<Synonym> synonyms) implements StructureInfo {
+        List<Synonym> synonyms,
+        MetadataScope requestedScope,
+        MetadataScope scope) implements StructureInfo {
+
+    /** Compatibility constructor without the scopes: asked for and read in {@link MetadataScope#DATABASE}. */
+    public StructureInfoRecord(List<CatalogReference> catalogs, List<SchemaReference> schemas,
+            List<TableDefinition> tables, List<ColumnDefinition> columns, List<ImportedKey> importedKeys,
+            List<PrimaryKey> primaryKeys, List<Trigger> triggers, List<Sequence> sequences,
+            List<CheckConstraint> checkConstraints, List<UniqueConstraint> uniqueConstraints,
+            List<UserDefinedType> userDefinedTypes, List<ViewDefinition> viewDefinitions,
+            List<Procedure> procedures, List<Function> functions, List<MaterializedView> materializedViews,
+            List<Partition> partitions, List<TablePrivilege> tablePrivileges,
+            List<ColumnPrivilege> columnPrivileges, List<ObjectPrivilege> objectPrivileges,
+            List<RoleMembership> roleMemberships, List<DatabasePrincipal> principals, List<Synonym> synonyms) {
+        this(catalogs, schemas, tables, columns, importedKeys, primaryKeys, triggers, sequences, checkConstraints,
+                uniqueConstraints, userDefinedTypes, viewDefinitions, procedures, functions, materializedViews,
+                partitions, tablePrivileges, columnPrivileges, objectPrivileges, roleMemberships, principals,
+                synonyms, MetadataScope.DATABASE, MetadataScope.DATABASE);
+    }
 
     /** Compatibility constructor without synonyms. */
     public StructureInfoRecord(List<CatalogReference> catalogs, List<SchemaReference> schemas,

@@ -60,4 +60,51 @@ public interface SnapshotBuilder {
     default MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider) throws SQLException {
         return createMetaInfo(connection);
     }
+
+    /**
+     * A snapshot in the scope of {@code metadataProvider} ({@link MetadataProvider#scope()}). Where
+     * the connection may not read in that scope ({@link MetadataProvider#effectiveScope(Connection)}),
+     * the snapshot is read as a whole in the scope the connection may read, and
+     * {@link org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo#requestedScope()} and
+     * {@link org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo#scope()} tell the two apart; with
+     * {@code strict}, a {@link MetadataScopeException} is thrown instead, before anything is read.
+     * The default implementation checks the scope and delegates to
+     * {@link #createMetaInfo(Connection, MetadataProvider)}.
+     *
+     * @param connection       caller-managed connection (not closed by this method)
+     * @param metadataProvider dialect-specific provider, in the scope to read in
+     * @param strict           whether to fail instead of reading in another scope
+     * @return MetaInfo snapshot
+     * @throws MetadataScopeException where {@code strict} and the connection may not read in the
+     *                                scope of {@code metadataProvider}
+     * @throws SQLException           on database access error
+     */
+    default MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict)
+            throws SQLException {
+        if (strict) {
+            MetadataScope effective = metadataProvider.effectiveScope(connection);
+            if (effective != metadataProvider.scope()) {
+                throw new MetadataScopeException(connection.getMetaData().getDatabaseProductName(),
+                        metadataProvider.scope(), effective, metadataProvider.scopeRequirement());
+            }
+        }
+        return createMetaInfo(connection, metadataProvider);
+    }
+
+    /**
+     * As {@link #createMetaInfo(Connection, MetadataProvider, boolean)}, on a connection borrowed
+     * from {@code dataSource} and released at once.
+     *
+     * @param dataSource       pooled or unpooled source
+     * @param metadataProvider dialect-specific provider, in the scope to read in
+     * @param strict           whether to fail instead of reading in another scope
+     * @return MetaInfo snapshot
+     * @throws SQLException on database access error
+     */
+    default MetaInfo createMetaInfo(DataSource dataSource, MetadataProvider metadataProvider, boolean strict)
+            throws SQLException {
+        try (Connection connection = dataSource.getConnection()) {
+            return createMetaInfo(connection, metadataProvider, strict);
+        }
+    }
 }
