@@ -25,9 +25,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
@@ -95,8 +97,109 @@ import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
  * them as their remarks. Tables and columns are those the driver reports, with the comments
  * added.
  * </p>
+ * <p>
+ * SQL Server shows a user only the metadata of the objects it owns or holds a right on (metadata
+ * visibility): its catalog views read the same in both scopes, and the database decides what they
+ * show. A connection reads in {@link MetadataScope#DATABASE} where it holds {@code VIEW DEFINITION}
+ * on the database, which shows it every object, principal, membership and grant; without it, it
+ * reads in {@link MetadataScope#USER}. Every user sees the name of every schema, so in
+ * {@link MetadataScope#USER} the schemas are those holding an object the user sees.
+ * </p>
  */
 public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
+
+    private final MetadataScope scope;
+
+    public MicrosoftSqlServerMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public MicrosoftSqlServerMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new MicrosoftSqlServerMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
+
+    @Override
+    public MetadataScope effectiveScope(Connection connection) throws SQLException {
+        if (scope != MetadataScope.DATABASE) {
+            return scope;
+        }
+        // HAS_PERMS_BY_NAME counts a grant to a role of the user too, as db_owner holds it.
+        try (PreparedStatement ps = connection
+                .prepareStatement("SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION')");
+                ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getInt(1) == 1 ? MetadataScope.DATABASE : MetadataScope.USER;
+        }
+    }
+
+    @Override
+    public String scopeRequirement() {
+        return "VIEW DEFINITION on the database";
+    }
+
+    @Override
+    public Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog)
+            throws SQLException {
+        String sql = """
+                SELECT s.name, DB_NAME() AS catalog_name
+                FROM sys.schemas s
+                """ + (scope == MetadataScope.USER
+                ? "WHERE EXISTS (SELECT 1 FROM sys.objects o WHERE o.schema_id = s.schema_id)\n"
+                : "") + "ORDER BY s.name";
+        List<SchemaReference> schemas = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                schemas.add(new SchemaReference(Optional.of(new CatalogReference(rs.getString("catalog_name"))),
+                        rs.getString("name")));
+            }
+        }
+        return Optional.of(List.copyOf(schemas));
+    }
+
+    @Override
+    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
+            Connection connection, String catalog, String schema) throws SQLException {
+        String sql = """
+                SELECT o.name AS object_name,
+                        CASE WHEN o.type IN ('P', 'PC', 'X') THEN 'PROCEDURE'
+                            WHEN o.type = 'SO' THEN 'SEQUENCE' ELSE 'FUNCTION' END AS object_kind,
+                        USER_NAME(p.grantor_principal_id) AS grantor, pp.name AS grantee,
+                        p.permission_name, p.state_desc
+                FROM sys.database_permissions p
+                JOIN sys.objects o ON o.object_id = p.major_id
+                JOIN sys.database_principals pp ON pp.principal_id = p.grantee_principal_id
+                WHERE p.class = 1 AND p.minor_id = 0 AND o.schema_id = SCHEMA_ID(?)
+                    AND o.type IN ('P', 'PC', 'X', 'FN', 'IF', 'TF', 'FS', 'FT', 'SO')
+                ORDER BY o.name, p.permission_name, pp.name
+                """;
+        String schemaName = resolveSchema(schema, connection);
+        List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, schemaName);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String permission = rs.getString("permission_name");
+                    String state = rs.getString("state_desc");
+                    result.add(new org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord(
+                            rs.getString("object_kind"), Optional.empty(), Optional.of(schemaName),
+                            rs.getString("object_name"), Optional.ofNullable(rs.getString("grantor")),
+                            rs.getString("grantee"),
+                            "DENY".equalsIgnoreCase(state) ? "DENY " + permission : permission,
+                            Optional.of("GRANT_WITH_GRANT_OPTION".equalsIgnoreCase(state) ? "YES" : "NO")));
+                }
+            }
+        }
+        return Optional.of(List.copyOf(result));
+    }
 
     /** The language of a routine whose module holds its text; a CLR routine has none. */
     private static final String TSQL = "tsql";
@@ -1003,7 +1106,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
         // sys.database_permissions exposes GRANT / DENY / GRANT_WITH_GRANT_OPTION,
         // which JDBC's INFORMATION_SCHEMA-based view does not differentiate.
         // class = 1 → OBJECT, minor_id = 0 → whole table (column-level rows have
-        // minor_id > 0).
+        // minor_id > 0). The grants on routines and sequences are object privileges.
         StringBuilder sql = new StringBuilder("""
                 SELECT s.name AS schema_name, o.name AS table_name,
                         USER_NAME(p.grantor_principal_id) AS grantor,
@@ -1012,7 +1115,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
                 JOIN sys.objects o ON o.object_id = p.major_id
                 JOIN sys.schemas s ON s.schema_id = o.schema_id
                 JOIN sys.database_principals pp ON pp.principal_id = p.grantee_principal_id
-                WHERE p.class = 1 AND p.minor_id = 0 AND s.name = ?
+                WHERE p.class = 1 AND p.minor_id = 0 AND s.name = ? AND o.type IN ('U', 'V')
                 """);
         boolean hasTableFilter = tableNamePattern != null && !tableNamePattern.isBlank()
                 && !"%".equals(tableNamePattern);

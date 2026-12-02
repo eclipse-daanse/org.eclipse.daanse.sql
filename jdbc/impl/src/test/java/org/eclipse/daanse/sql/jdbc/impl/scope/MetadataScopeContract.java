@@ -31,9 +31,12 @@ import java.util.TreeSet;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScopeException;
+import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
+import org.eclipse.daanse.sql.model.schema.ColumnReference;
+import org.eclipse.daanse.sql.model.schema.Named;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.junit.jupiter.api.AfterAll;
@@ -239,6 +242,130 @@ abstract class MetadataScopeContract {
 
     protected StructureInfo snapshot(Connection connection, MetadataScope scope) throws SQLException {
         return new DatabaseServiceImpl().createMetaInfo(connection, provider(scope)).structureInfo();
+    }
+
+    /** The snapshot of {@code connection} with its indexes, asked for in {@code scope}, strictly or not. */
+    protected MetaInfo metaInfo(Connection connection, MetadataScope scope, boolean strict) throws SQLException {
+        return new DatabaseServiceImpl().createMetaInfo(connection, provider(scope), strict);
+    }
+
+    /**
+     * Asserts that {@code actual} holds what {@code expected} holds, all of it: the catalogs, schemas,
+     * tables, columns, keys, constraints, indexes, views with their queries, triggers, sequences,
+     * partitions, functions and procedures with their parameters and bodies, the principals, the
+     * memberships and every grant.
+     */
+    protected static void assertSameMetadata(MetaInfo expected, MetaInfo actual) {
+        StructureInfo e = expected.structureInfo();
+        StructureInfo a = actual.structureInfo();
+        assertThat(a.catalogs()).as("catalogs").containsExactlyInAnyOrderElementsOf(e.catalogs());
+        assertThat(a.schemas()).as("schemas").containsExactlyInAnyOrderElementsOf(e.schemas());
+        assertThat(a.tables()).as("tables").containsExactlyInAnyOrderElementsOf(e.tables());
+        assertThat(a.columns()).as("columns").containsExactlyInAnyOrderElementsOf(e.columns());
+        assertThat(a.primaryKeys()).as("primary keys").containsExactlyInAnyOrderElementsOf(e.primaryKeys());
+        assertThat(a.importedKeys()).as("foreign keys").containsExactlyInAnyOrderElementsOf(e.importedKeys());
+        assertThat(a.uniqueConstraints()).as("unique constraints")
+                .containsExactlyInAnyOrderElementsOf(e.uniqueConstraints());
+        assertThat(a.checkConstraints()).as("checks").containsExactlyInAnyOrderElementsOf(e.checkConstraints());
+        assertThat(actual.indexInfos()).as("indexes").containsExactlyInAnyOrderElementsOf(expected.indexInfos());
+        assertThat(a.viewDefinitions()).as("views").containsExactlyInAnyOrderElementsOf(e.viewDefinitions());
+        assertThat(a.triggers()).as("triggers").containsExactlyInAnyOrderElementsOf(e.triggers());
+        assertThat(a.sequences()).as("sequences").containsExactlyInAnyOrderElementsOf(e.sequences());
+        assertThat(a.partitions()).as("partitions").containsExactlyInAnyOrderElementsOf(e.partitions());
+        assertThat(a.functions()).as("functions").containsExactlyInAnyOrderElementsOf(e.functions());
+        assertThat(a.procedures()).as("procedures").containsExactlyInAnyOrderElementsOf(e.procedures());
+        assertThat(a.principals()).as("principals").containsExactlyInAnyOrderElementsOf(e.principals());
+        assertThat(a.roleMemberships()).as("memberships").containsExactlyInAnyOrderElementsOf(e.roleMemberships());
+        assertThat(a.tablePrivileges()).as("grants on tables")
+                .containsExactlyInAnyOrderElementsOf(e.tablePrivileges());
+        assertThat(a.columnPrivileges()).as("grants on columns")
+                .containsExactlyInAnyOrderElementsOf(e.columnPrivileges());
+        assertThat(a.objectPrivileges()).as("grants on routines")
+                .containsExactlyInAnyOrderElementsOf(e.objectPrivileges());
+    }
+
+    /**
+     * What a snapshot holds in {@code schema}, one line for each object, as
+     * {@code kind table.name detail}: the tables and views with their columns, the keys, constraints
+     * and indexes, the query of each view, the triggers, functions and procedures with their
+     * parameters, each body as {@code body} where the snapshot holds it, the sequences and the grants.
+     * Names in lower case.
+     */
+    protected static Set<String> inventory(MetaInfo info, String schema) {
+        StructureInfo s = info.structureInfo();
+        Set<String> lines = new TreeSet<>();
+        for (var table : s.tables()) {
+            if (isIn(table.table().schema(), schema)) {
+                lines.add(lower(table.table().type()) + " " + lower(table.table().name()));
+            }
+        }
+        for (var column : s.columns()) {
+            TableReference table = column.column().table().orElseThrow();
+            if (isIn(table.schema(), schema)) {
+                lines.add("column " + lower(table.name()) + "." + lower(column.column().name()));
+            }
+        }
+        s.primaryKeys().stream().filter(pk -> isIn(pk.table().schema(), schema))
+                .forEach(pk -> lines.add("primary key " + lower(pk.table().name()) + " " + names(pk.columns())));
+        s.uniqueConstraints().stream().filter(uc -> isIn(uc.table().schema(), schema))
+                .forEach(uc -> lines.add("unique " + lower(uc.table().name()) + "." + lower(uc.name()) + " "
+                        + names(uc.columns())));
+        s.checkConstraints().stream().filter(cc -> isIn(cc.table().schema(), schema))
+                .forEach(cc -> lines.add("check " + lower(cc.table().name()) + "." + lower(cc.name())));
+        for (var key : s.importedKeys()) {
+            TableReference table = key.foreignKeyColumn().table().orElseThrow();
+            if (isIn(table.schema(), schema)) {
+                lines.add("foreign key " + lower(table.name()) + "." + lower(key.foreignKeyColumn().name()) + " -> "
+                        + lower(key.primaryKeyColumn().table().orElseThrow().name()) + "."
+                        + lower(key.primaryKeyColumn().name()));
+            }
+        }
+        for (var index : info.indexInfos()) {
+            if (isIn(index.tableReference().schema(), schema)) {
+                index.indexInfoItems().forEach(item -> lines.add("index " + lower(index.tableReference().name()) + "."
+                        + lower(item.indexName().orElse("")) + " "
+                        + lower(item.column().map(ColumnReference::name).orElse(""))));
+            }
+        }
+        s.viewDefinitions().stream().filter(v -> isIn(v.view().schema(), schema))
+                .forEach(v -> lines.add("query of " + lower(v.view().name()) + body(v.viewBody())));
+        s.triggers().stream().filter(t -> isIn(t.reference().table().schema(), schema))
+                .forEach(t -> lines.add("trigger " + lower(t.reference().table().name()) + "."
+                        + lower(t.reference().name()) + body(t.body())));
+        s.functions().stream().filter(f -> isIn(f.reference().schema(), schema))
+                .forEach(f -> lines.add("function " + lower(f.reference().name()) + " " + names(f.columns())
+                        + body(f.body())));
+        s.procedures().stream().filter(p -> isIn(p.reference().schema(), schema))
+                .forEach(p -> lines.add("procedure " + lower(p.reference().name()) + " " + names(p.columns())
+                        + body(p.body())));
+        s.sequences().stream().filter(q -> isIn(q.reference().schema(), schema))
+                .forEach(q -> lines.add("sequence " + lower(q.reference().name())));
+        s.tablePrivileges().stream().filter(p -> isIn(p.table().schema(), schema))
+                .forEach(p -> lines.add("grant " + lower(p.privilege()) + " on " + lower(p.table().name()) + " to "
+                        + lower(p.grantee())));
+        for (var p : s.columnPrivileges()) {
+            TableReference table = p.column().table().orElseThrow();
+            if (isIn(table.schema(), schema)) {
+                lines.add("grant " + lower(p.privilege()) + " on " + lower(table.name()) + "."
+                        + lower(p.column().name()) + " to " + lower(p.grantee()));
+            }
+        }
+        s.objectPrivileges().stream().filter(p -> p.schemaName().map(n -> lower(n).equals(schema)).orElse(false))
+                .forEach(p -> lines.add("grant " + lower(p.privilege()) + " on " + lower(p.objectName()) + " to "
+                        + lower(p.grantee())));
+        return lines;
+    }
+
+    private static boolean isIn(Optional<SchemaReference> reference, String schema) {
+        return reference.map(s -> lower(s.name()).equals(schema)).orElse(false);
+    }
+
+    private static String names(List<? extends Named> named) {
+        return named.stream().map(n -> lower(n.name())).toList().toString();
+    }
+
+    private static String body(Optional<String> body) {
+        return body.filter(b -> !b.isBlank()).isPresent() ? " body" : "";
     }
 
     /** Runs {@code statements} as the administrator. */

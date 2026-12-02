@@ -22,11 +22,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
@@ -56,8 +58,31 @@ import org.eclipse.daanse.sql.model.schema.TableReference;
  * <p>DuckDB does not keep the name a constraint was given; it names each constraint after its table
  * and columns. A foreign key refers to a table of its own schema, as DuckDB has no other. Its
  * referential action is always {@code NO ACTION}.</p>
+ *
+ * <p>DuckDB knows no users and no rights: both scopes read the same, and every connection may read
+ * in the scope it asks for. The snapshot names the scope asked for.</p>
  */
 public class DuckDbMetadataProvider implements MetadataProvider {
+
+    private final MetadataScope scope;
+
+    public DuckDbMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public DuckDbMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new DuckDbMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
 
     private static final String CONSTRAINTS = """
             SELECT table_name, constraint_name, constraint_column_names, expression,

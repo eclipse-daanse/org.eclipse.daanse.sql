@@ -129,7 +129,9 @@ class MetadataScopeDefaultsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "Oracle, OracleMetadataProvider", "PostgreSQL, PostgreSqlMetadataProvider" })
+    @CsvSource({ "Oracle, OracleMetadataProvider", "PostgreSQL, PostgreSqlMetadataProvider",
+            "Microsoft SQL Server, MicrosoftSqlServerMetadataProvider", "MySQL, MySqlMetadataProvider",
+            "MariaDB, MariaDbMetadataProvider", "H2, H2MetadataProvider", "DuckDB, DuckDbMetadataProvider" })
     void theProviderOfEachProductReadsInTheScopeAskedFor(String product, String providerClass) {
         MetadataProvider user = MetadataProviders.forProductName(product, MetadataScope.USER).orElseThrow();
 

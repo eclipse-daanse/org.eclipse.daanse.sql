@@ -21,29 +21,37 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
+import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.jdbc.api.schema.PartitionMethod;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
+import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
@@ -52,15 +60,19 @@ import org.eclipse.daanse.sql.model.schema.TriggerReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.UniqueConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.eclipse.daanse.sql.jdbc.record.schema.CheckConstraintRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ColumnPrivilegeRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ImportedKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoItemRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PartitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PrimaryKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.TablePrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
@@ -72,11 +84,191 @@ import org.slf4j.LoggerFactory;
  * The MySql system-catalog/{@code information_schema} reader — the
  * {@link MetadataProvider} overrides extracted 1:1 from the SQL dialect (reading only,
  * no spelling).
+ * <p>
+ * The schemas of MySQL are its databases, which the JDBC driver reports as catalogs, and
+ * {@code information_schema} shows a user the objects it holds a right on, through itself or a role
+ * that is active in the session: the structure reads the same in both scopes. A connection reads in
+ * {@link MetadataScope#DATABASE} where it holds the rights with which {@code information_schema}
+ * shows it the whole database, {@code SELECT}, {@code SHOW VIEW} and {@code TRIGGER} on every
+ * object; in this scope the users, roles, memberships and grants are read from the grant tables of
+ * the schema {@code mysql}. In
+ * {@link MetadataScope#USER}, the user and the roles granted to it, from
+ * {@code information_schema.APPLICABLE_ROLES}; the grants to the user from
+ * {@code information_schema.TABLE_PRIVILEGES}, {@code COLUMN_PRIVILEGES} and, for the routines,
+ * {@code SHOW GRANTS}; those to the active roles from {@code ROLE_TABLE_GRANTS},
+ * {@code ROLE_COLUMN_GRANTS} and {@code ROLE_ROUTINE_GRANTS}.
  */
 public class MySqlMetadataProvider implements MetadataProvider {
 
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MySqlMetadataProvider.class);
+
+    /** The tables of the schema {@code mysql} that {@link MetadataScope#DATABASE} reads. */
+    private static final List<String> GRANT_TABLES = List.of("user", "role_edges", "tables_priv", "columns_priv",
+            "procs_priv");
+
+    /**
+     * The privileges on every object with which {@code information_schema} shows a reader the whole
+     * database, as {@code SHOW GRANTS} names them. It shows a reader only the objects it holds a
+     * right on, and of these only part: without {@code SELECT} no column, no key, no view's query and
+     * no routine; without {@code SHOW VIEW} no view's query; without {@code TRIGGER} no trigger.
+     * {@code SELECT} on every object lets a reader read the grant tables too, and every row of every
+     * table: MySQL has no right that shows a view's query to a reader that may not select from it.
+     */
+    private static final List<String> CATALOG_PRIVILEGES = List.of("SELECT", "SHOW VIEW", "TRIGGER");
+
+    private final MetadataScope scope;
+
+    public MySqlMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public MySqlMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new MySqlMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
+
+    @Override
+    public MetadataScope effectiveScope(Connection connection) throws SQLException {
+        return scope == MetadataScope.DATABASE
+                ? MySqlGrants.effectiveScope(connection, CATALOG_PRIVILEGES, GRANT_TABLES)
+                : scope;
+    }
+
+    @Override
+    public String scopeRequirement() {
+        return MySqlGrants.onEveryObject(CATALOG_PRIVILEGES);
+    }
+
+    @Override
+    public Optional<List<TablePrivilege>> getAllTablePrivileges(Connection connection, String catalog,
+            String schemaPattern, String tableNamePattern) throws SQLException {
+        String schemaName = resolveSchema(schemaPattern, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.tablesPriv(connection, schemaName, tableNamePattern));
+        }
+        Set<TablePrivilege> result = new LinkedHashSet<>(
+                MySqlGrants.ownTablePrivileges(connection, schemaName, tableNamePattern));
+        if (hasRoles(connection)) {
+            String sql = """
+                    SELECT TABLE_NAME, GRANTOR, GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE
+                    FROM information_schema.ROLE_TABLE_GRANTS
+                    WHERE TABLE_SCHEMA = ? AND TABLE_NAME LIKE ?
+                    ORDER BY TABLE_NAME, GRANTEE
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, schemaName);
+                ps.setString(2, tableNamePattern == null ? "%" : tableNamePattern);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        TableReference table = new TableReference(
+                                Optional.of(new SchemaReference(Optional.empty(), schemaName)),
+                                rs.getString("TABLE_NAME"));
+                        for (String privilege : MySqlGrants.privileges(rs.getString("PRIVILEGE_TYPE"))) {
+                            result.add(new TablePrivilegeRecord(table, MySqlGrants.account(rs.getString("GRANTOR")),
+                                    rs.getString("GRANTEE"), privilege, Optional.of(rs.getString("IS_GRANTABLE"))));
+                        }
+                    }
+                }
+            }
+        }
+        return Optional.of(List.copyOf(result));
+    }
+
+    @Override
+    public Optional<List<ColumnPrivilege>> getColumnPrivileges(Connection connection, String catalog, String schema,
+            String tableName, String columnNamePattern) throws SQLException {
+        String schemaName = resolveSchema(schema, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.columnsPriv(connection, schemaName, tableName, columnNamePattern));
+        }
+        Set<ColumnPrivilege> result = new LinkedHashSet<>(
+                MySqlGrants.ownColumnPrivileges(connection, schemaName, tableName, columnNamePattern));
+        if (hasRoles(connection)) {
+            String sql = """
+                    SELECT COLUMN_NAME, GRANTOR, GRANTEE, PRIVILEGE_TYPE, IS_GRANTABLE
+                    FROM information_schema.ROLE_COLUMN_GRANTS
+                    WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME LIKE ?
+                    ORDER BY COLUMN_NAME, GRANTEE
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, schemaName);
+                ps.setString(2, tableName);
+                ps.setString(3, columnNamePattern == null ? "%" : columnNamePattern);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        ColumnReference column = new ColumnReference(Optional.of(new TableReference(
+                                Optional.of(new SchemaReference(Optional.empty(), schemaName)), tableName)),
+                                rs.getString("COLUMN_NAME"));
+                        for (String privilege : MySqlGrants.privileges(rs.getString("PRIVILEGE_TYPE"))) {
+                            result.add(new ColumnPrivilegeRecord(column, MySqlGrants.account(rs.getString("GRANTOR")),
+                                    rs.getString("GRANTEE"), privilege, Optional.of(rs.getString("IS_GRANTABLE"))));
+                        }
+                    }
+                }
+            }
+        }
+        return Optional.of(List.copyOf(result));
+    }
+
+    @Override
+    public Optional<List<ObjectPrivilege>> getAllObjectPrivileges(Connection connection, String catalog,
+            String schema) throws SQLException {
+        String schemaName = resolveSchema(schema, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.procsPriv(connection, schemaName));
+        }
+        // The grants on routines to the user only SHOW GRANTS shows.
+        Set<ObjectPrivilege> result = new LinkedHashSet<>(MySqlGrants.routinePrivileges(
+                MySqlGrants.showGrants(connection, MySqlGrants.currentAccount(connection)), schemaName));
+        if (hasRoles(connection)) {
+            String sql = """
+                    SELECT g.ROUTINE_NAME, COALESCE(r.ROUTINE_TYPE, 'FUNCTION') AS ROUTINE_TYPE, g.GRANTOR,
+                            g.GRANTEE, g.PRIVILEGE_TYPE, g.IS_GRANTABLE
+                    FROM information_schema.ROLE_ROUTINE_GRANTS g
+                    LEFT JOIN information_schema.ROUTINES r ON r.ROUTINE_SCHEMA = g.ROUTINE_SCHEMA
+                            AND r.SPECIFIC_NAME = g.SPECIFIC_NAME
+                    WHERE g.ROUTINE_SCHEMA = ?
+                    ORDER BY g.ROUTINE_NAME, g.GRANTEE
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, schemaName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        for (String privilege : MySqlGrants.privileges(rs.getString("PRIVILEGE_TYPE"))) {
+                            result.add(new ObjectPrivilegeRecord(rs.getString("ROUTINE_TYPE"), Optional.empty(),
+                                    Optional.of(schemaName), rs.getString("ROUTINE_NAME"),
+                                    MySqlGrants.account(rs.getString("GRANTOR")), rs.getString("GRANTEE"), privilege,
+                                    Optional.of(rs.getString("IS_GRANTABLE"))));
+                        }
+                    }
+                }
+            }
+        }
+        return Optional.of(List.copyOf(result));
+    }
+
+    /**
+     * Whether the server keeps roles and shows them in {@code information_schema}
+     * ({@code APPLICABLE_ROLES} and the {@code ROLE_*_GRANTS} views, MySQL 8.0.19 and later).
+     */
+    private static boolean hasRoles(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT 1 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = 'information_schema' AND TABLE_NAME = 'APPLICABLE_ROLES'
+                """); ResultSet rs = ps.executeQuery()) {
+            return rs.next();
+        }
+    }
 
 
     /** The types whose literal default is written as a number or a bit value, unquoted. */
@@ -1004,6 +1196,9 @@ public class MySqlMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
+        if (scope == MetadataScope.USER) {
+            return Optional.of(applicableRoles(connection));
+        }
         // mysql.role_edges (8.0+); needs privileges on the mysql schema.
         String sql = """
                 SELECT FROM_USER AS role_name, TO_USER AS grantee, WITH_ADMIN_OPTION
@@ -1030,6 +1225,14 @@ public class MySqlMetadataProvider implements MetadataProvider {
             throws SQLException {
         // MySQL keeps no structural user/role distinction ("little to
         // distinguish them") — every principal reports KIND_UNKNOWN.
+        if (scope == MetadataScope.USER) {
+            Set<String> names = new LinkedHashSet<>();
+            names.add(MySqlGrants.currentUser(connection));
+            applicableRoles(connection).forEach(role -> names.add(role.role()));
+            return Optional.of(names.stream()
+                    .map(name -> (DatabasePrincipal) new DatabasePrincipalRecord(name, DatabasePrincipal.KIND_UNKNOWN))
+                    .toList());
+        }
         // mysql.user needs privileges on the mysql schema.
         String sql = "SELECT user FROM mysql.user ORDER BY user";
         List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
@@ -1043,5 +1246,10 @@ public class MySqlMetadataProvider implements MetadataProvider {
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
+    }
+
+    /** The roles granted to the user, also those granted to its roles; none where the server keeps none. */
+    private static List<RoleMembership> applicableRoles(Connection connection) throws SQLException {
+        return hasRoles(connection) ? MySqlGrants.applicableRoles(connection) : List.of();
     }
 }

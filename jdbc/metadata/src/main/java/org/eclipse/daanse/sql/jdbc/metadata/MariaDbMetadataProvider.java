@@ -20,21 +20,28 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
+import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.jdbc.api.schema.PartitionMethod;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
@@ -44,6 +51,7 @@ import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SequenceReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
@@ -52,6 +60,7 @@ import org.eclipse.daanse.sql.model.schema.TriggerReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.UniqueConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.eclipse.daanse.sql.jdbc.record.schema.CheckConstraintRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ImportedKeyRecord;
@@ -73,8 +82,137 @@ import org.slf4j.LoggerFactory;
  * The MariaDb system-catalog/{@code information_schema} reader — the
  * {@link MetadataProvider} overrides extracted 1:1 from the SQL dialect (reading only,
  * no spelling).
+ * <p>
+ * The schemas of MariaDB are its databases, which the JDBC driver reports as catalogs, and
+ * {@code information_schema} shows a user the objects it holds a right on, through itself or a role
+ * that is active in the session: the structure reads the same in both scopes. A connection reads in
+ * {@link MetadataScope#DATABASE} where it holds the rights with which {@code information_schema}
+ * shows it the whole database, {@code SELECT}, {@code SHOW VIEW}, {@code TRIGGER} and
+ * {@code EXECUTE} on every object; in this scope the users, roles, memberships and grants are read
+ * from the grant tables of the schema {@code mysql}. In
+ * {@link MetadataScope#USER}, the user and the roles granted to it, from
+ * {@code information_schema.APPLICABLE_ROLES}; the grants to the user from
+ * {@code information_schema.TABLE_PRIVILEGES}, {@code COLUMN_PRIVILEGES} and, for the routines,
+ * {@code SHOW GRANTS}; those to its active roles, which {@code information_schema} does not show,
+ * from {@code SHOW GRANTS FOR} each active role granted to the user, which shows the grants of the
+ * roles granted to that role as well.
  */
 public class MariaDbMetadataProvider implements MetadataProvider {
+
+    /** The tables of the schema {@code mysql} that {@link MetadataScope#DATABASE} reads. */
+    private static final List<String> GRANT_TABLES = List.of("user", "roles_mapping", "tables_priv",
+            "columns_priv", "procs_priv");
+
+    /**
+     * The privileges on every object with which {@code information_schema} shows a reader the whole
+     * database, as {@code SHOW GRANTS} names them. It shows a reader only the objects it holds a
+     * right on, and of these only part: without {@code SELECT} no column, no view's query, no routine
+     * and no sequence; without {@code SHOW VIEW} no view's query; without {@code TRIGGER} no trigger;
+     * to a holder of {@code SELECT} alone no constraint in {@code TABLE_CONSTRAINTS}, so no foreign
+     * key and no check; without {@code EXECUTE} no column of a view that calls a stored function,
+     * whose columns MariaDB finds by opening the view. {@code SELECT} on every object lets a reader
+     * read the grant tables too, and every row of every table; {@code EXECUTE} lets it run every
+     * function and procedure.
+     */
+    private static final List<String> CATALOG_PRIVILEGES = List.of("SELECT", "SHOW VIEW", "TRIGGER", "EXECUTE");
+
+    private final MetadataScope scope;
+
+    public MariaDbMetadataProvider() {
+        this(MetadataScope.DATABASE);
+    }
+
+    public MariaDbMetadataProvider(MetadataScope scope) {
+        this.scope = Objects.requireNonNull(scope, "scope");
+    }
+
+    @Override
+    public MetadataProvider withScope(MetadataScope other) {
+        return other == scope ? this : new MariaDbMetadataProvider(other);
+    }
+
+    @Override
+    public MetadataScope scope() {
+        return scope;
+    }
+
+    @Override
+    public MetadataScope effectiveScope(Connection connection) throws SQLException {
+        return scope == MetadataScope.DATABASE
+                ? MySqlGrants.effectiveScope(connection, CATALOG_PRIVILEGES, GRANT_TABLES)
+                : scope;
+    }
+
+    @Override
+    public String scopeRequirement() {
+        return MySqlGrants.onEveryObject(CATALOG_PRIVILEGES);
+    }
+
+    @Override
+    public Optional<List<TablePrivilege>> getAllTablePrivileges(Connection connection, String catalog,
+            String schemaPattern, String tableNamePattern) throws SQLException {
+        String schemaName = resolveSchema(schemaPattern, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.tablesPriv(connection, schemaName, tableNamePattern));
+        }
+        Set<TablePrivilege> result = new LinkedHashSet<>(
+                MySqlGrants.ownTablePrivileges(connection, schemaName, tableNamePattern));
+        result.addAll(MySqlGrants.tablePrivileges(roleGrants(connection), schemaName, tableNamePattern));
+        return Optional.of(List.copyOf(result));
+    }
+
+    @Override
+    public Optional<List<ColumnPrivilege>> getColumnPrivileges(Connection connection, String catalog, String schema,
+            String tableName, String columnNamePattern) throws SQLException {
+        String schemaName = resolveSchema(schema, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.columnsPriv(connection, schemaName, tableName, columnNamePattern));
+        }
+        Set<ColumnPrivilege> result = new LinkedHashSet<>(
+                MySqlGrants.ownColumnPrivileges(connection, schemaName, tableName, columnNamePattern));
+        result.addAll(MySqlGrants.columnPrivileges(roleGrants(connection), schemaName, tableName, columnNamePattern));
+        return Optional.of(List.copyOf(result));
+    }
+
+    @Override
+    public Optional<List<ObjectPrivilege>> getAllObjectPrivileges(Connection connection, String catalog,
+            String schema) throws SQLException {
+        String schemaName = resolveSchema(schema, connection);
+        if (scope == MetadataScope.DATABASE) {
+            return Optional.of(MySqlGrants.procsPriv(connection, schemaName));
+        }
+        // The grants on routines to the user and to its roles only SHOW GRANTS shows.
+        Set<ObjectPrivilege> result = new LinkedHashSet<>(MySqlGrants.routinePrivileges(
+                MySqlGrants.showGrants(connection, MySqlGrants.currentAccount(connection)), schemaName));
+        result.addAll(MySqlGrants.routinePrivileges(roleGrants(connection), schemaName));
+        return Optional.of(List.copyOf(result));
+    }
+
+    /**
+     * The grants on single tables and routines to the roles active in the session. A user may run
+     * {@code SHOW GRANTS FOR} a role granted to it, but not for a role granted to that role in turn,
+     * though that one is active too; {@code SHOW GRANTS FOR} the role granted to the user shows the
+     * grants of the roles granted to it as well, all the way down.
+     */
+    private static List<GrantLine.Grant> roleGrants(Connection connection) throws SQLException {
+        List<String> roles = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT e.ROLE_NAME FROM information_schema.ENABLED_ROLES e
+                WHERE e.ROLE_NAME IN (SELECT a.ROLE_NAME FROM information_schema.APPLICABLE_ROLES a
+                        WHERE a.GRANTEE = CURRENT_USER())
+                ORDER BY e.ROLE_NAME
+                """);
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                roles.add(rs.getString("ROLE_NAME"));
+            }
+        }
+        List<GrantLine.Grant> grants = new ArrayList<>();
+        for (String role : roles) {
+            grants.addAll(MySqlGrants.showGrants(connection, MySqlGrants.quote(role)));
+        }
+        return grants;
+    }
 
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MariaDbMetadataProvider.class);
@@ -340,16 +478,21 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     }
 
 
+    /**
+     * The unique constraints of a schema, from {@code information_schema.KEY_COLUMN_USAGE}: the keys
+     * that are neither the primary key, which MariaDB always names {@code PRIMARY}, nor a foreign
+     * key, which references a table. {@code KEY_COLUMN_USAGE} shows them to every user holding a
+     * right on the table; {@code TABLE_CONSTRAINTS} shows them only to a user holding more than
+     * {@code SELECT} on it.
+     */
     @Override
     public List<UniqueConstraint> getAllUniqueConstraints(Connection connection, String catalog, String schema)
             throws SQLException {
         String sql = """
-                SELECT tc.CONSTRAINT_NAME, tc.TABLE_NAME, kcu.COLUMN_NAME, kcu.ORDINAL_POSITION
-                FROM information_schema.TABLE_CONSTRAINTS tc
-                JOIN information_schema.KEY_COLUMN_USAGE kcu
-                    ON tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME AND tc.TABLE_NAME = kcu.TABLE_NAME
-                WHERE tc.CONSTRAINT_TYPE = 'UNIQUE' AND tc.TABLE_SCHEMA = ?
-                ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION
+                SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA = ? AND CONSTRAINT_NAME <> 'PRIMARY' AND REFERENCED_TABLE_NAME IS NULL
+                ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION
                 """;
         return readUniqueConstraints(connection, sql, schema, null);
     }
@@ -359,27 +502,25 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     public List<UniqueConstraint> getUniqueConstraints(Connection connection, String catalog, String schema,
             String tableName) throws SQLException {
         String sql = """
-                SELECT tc.CONSTRAINT_NAME, tc.TABLE_NAME, kcu.COLUMN_NAME, kcu.ORDINAL_POSITION
-                FROM information_schema.TABLE_CONSTRAINTS tc
-                JOIN information_schema.KEY_COLUMN_USAGE kcu
-                    ON tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME AND tc.TABLE_NAME = kcu.TABLE_NAME
-                WHERE tc.CONSTRAINT_TYPE = 'UNIQUE' AND tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
-                ORDER BY tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION
+                SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND CONSTRAINT_NAME <> 'PRIMARY'
+                    AND REFERENCED_TABLE_NAME IS NULL
+                ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION
                 """;
         return readUniqueConstraints(connection, sql, schema, tableName);
     }
 
 
+    /** Read from {@code KEY_COLUMN_USAGE}, for the reason {@link #getAllUniqueConstraints} gives. */
     @Override
     public Optional<List<PrimaryKey>> getAllPrimaryKeys(Connection connection, String catalog, String schema)
             throws SQLException {
         String sql = """
-                SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, kcu.COLUMN_NAME, kcu.ORDINAL_POSITION
-                FROM information_schema.TABLE_CONSTRAINTS tc
-                JOIN information_schema.KEY_COLUMN_USAGE kcu
-                    ON tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME AND tc.TABLE_NAME = kcu.TABLE_NAME
-                WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' AND tc.TABLE_SCHEMA = ?
-                ORDER BY tc.TABLE_NAME, kcu.ORDINAL_POSITION
+                SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, ORDINAL_POSITION
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA = ? AND CONSTRAINT_NAME = 'PRIMARY'
+                ORDER BY TABLE_NAME, ORDINAL_POSITION
                 """;
         String schemaName = resolveSchema(schema, connection);
         Map<String, PkBuilder> pkMap = new LinkedHashMap<>();
@@ -1004,6 +1145,9 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
+        if (scope == MetadataScope.USER) {
+            return Optional.of(MySqlGrants.applicableRoles(connection));
+        }
         // mysql.roles_mapping; needs privileges on the mysql schema.
         String sql = """
                 SELECT User AS grantee, Role AS role_name, Admin_option
@@ -1028,6 +1172,19 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
+        if (scope == MetadataScope.USER) {
+            // The user and the roles granted to it or to its roles.
+            List<DatabasePrincipal> result = new ArrayList<>();
+            result.add(new DatabasePrincipalRecord(MySqlGrants.currentUser(connection), DatabasePrincipal.KIND_USER));
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT DISTINCT ROLE_NAME FROM information_schema.APPLICABLE_ROLES ORDER BY ROLE_NAME");
+                    ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(new DatabasePrincipalRecord(rs.getString("ROLE_NAME"), DatabasePrincipal.KIND_ROLE));
+                }
+            }
+            return Optional.of(List.copyOf(result));
+        }
         // MariaDB flags roles first-class (Is_role).
         String sql = "SELECT User, Is_role FROM mysql.user ORDER BY User";
         List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
