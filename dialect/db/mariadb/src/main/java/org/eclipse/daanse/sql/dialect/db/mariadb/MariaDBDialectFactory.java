@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class MariaDBDialectFactory extends AbstractDialectFactory<MariaDBDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "mariadb");
+    }
+
+    @Override
     public Function<DialectInitData, MariaDBDialect> getConstructorFunction() {
         return MariaDBDialect::new;
     }

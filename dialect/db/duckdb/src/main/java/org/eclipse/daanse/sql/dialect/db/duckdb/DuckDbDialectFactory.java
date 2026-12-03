@@ -30,6 +30,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class DuckDbDialectFactory extends AbstractDialectFactory<DuckDbDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "duckdb");
+    }
+
+    @Override
     public Function<DialectInitData, DuckDbDialect> getConstructorFunction() {
         return DuckDbDialect::new;
     }

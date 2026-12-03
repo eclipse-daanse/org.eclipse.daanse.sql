@@ -28,6 +28,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class MySqlDialectFactory extends AbstractDialectFactory<MySqlDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "mysql") && !productHolds(databaseProductName, "mariadb");
+    }
+
+    @Override
     public Dialect createDialect(DialectInitData init) {
         if (MySqlDialect.looksLikeInfobright(init)) {
             throw new IllegalStateException("Snapshot looks like Infobright (productVersion=" + init.productVersion()

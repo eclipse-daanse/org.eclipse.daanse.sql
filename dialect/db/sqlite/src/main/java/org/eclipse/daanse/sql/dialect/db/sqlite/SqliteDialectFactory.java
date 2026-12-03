@@ -28,6 +28,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class SqliteDialectFactory extends AbstractDialectFactory<SqliteDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "sqlite");
+    }
+
+    @Override
     public Function<DialectInitData, SqliteDialect> getConstructorFunction() {
         return SqliteDialect::new;
     }

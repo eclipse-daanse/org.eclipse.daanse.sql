@@ -41,5 +41,15 @@ public abstract class AbstractDialectFactory<T extends Dialect> implements Diale
         return name.toLowerCase(Locale.ROOT).contains(productSubstring.toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * {@return whether the product name contains {@code part}, ignoring case}
+     *
+     * @param databaseProductName may be {@code null}, which contains nothing
+     * @param part                in lower case
+     */
+    protected static boolean productHolds(String databaseProductName, String part) {
+        return databaseProductName != null && databaseProductName.toLowerCase(Locale.ROOT).contains(part);
+    }
+
     public abstract Function<DialectInitData, T> getConstructorFunction();
 }

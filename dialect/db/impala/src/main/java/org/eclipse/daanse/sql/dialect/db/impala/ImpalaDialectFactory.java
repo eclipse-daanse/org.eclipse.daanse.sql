@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class ImpalaDialectFactory extends AbstractDialectFactory<ImpalaDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "impala");
+    }
+
+    @Override
     public Function<DialectInitData, ImpalaDialect> getConstructorFunction() {
         return ImpalaDialect::new;
     }

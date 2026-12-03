@@ -14,9 +14,9 @@
 /**
  * Engine-specific {@link org.eclipse.daanse.sql.jdbc.api.MetadataProvider} implementations —
  * the {@code information_schema}/system-catalog readers formerly embedded in the SQL dialects —
- * plus their {@link org.eclipse.daanse.sql.jdbc.api.MetadataProviderFactory} OSGi services and
- * the static {@code MetadataProviders} resolver. Reading only: no SQL spelling, no dialect
- * dependency.
+ * plus their {@link org.eclipse.daanse.sql.jdbc.api.MetadataProviderFactory} OSGi services, which
+ * {@link org.eclipse.daanse.sql.jdbc.api.MetadataProviders} finds outside OSGi. Reading only: no SQL
+ * spelling, no dialect dependency.
  */
 @org.osgi.annotation.bundle.Export
 @org.osgi.annotation.versioning.Version("0.0.1")

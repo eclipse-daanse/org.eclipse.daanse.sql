@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
+import org.eclipse.daanse.sql.jdbc.api.MetadataProviders;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.junit.jupiter.api.Test;
 
