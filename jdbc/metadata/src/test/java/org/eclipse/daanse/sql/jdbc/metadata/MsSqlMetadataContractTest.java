@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -83,5 +84,12 @@ class MsSqlMetadataContractTest extends MetadataProviderContract {
     @Override
     protected String createSequence(String name, boolean limited) {
         return "CREATE SEQUENCE " + name + (limited ? " AS INT MINVALUE 1 MAXVALUE 999" : "");
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("sys", "INFORMATION_SCHEMA", "guest", "db_owner", "db_accessadmin", "db_securityadmin",
+                "db_ddladmin", "db_backupoperator", "db_datareader", "db_datawriter", "db_denydatareader",
+                "db_denydatawriter");
     }
 }

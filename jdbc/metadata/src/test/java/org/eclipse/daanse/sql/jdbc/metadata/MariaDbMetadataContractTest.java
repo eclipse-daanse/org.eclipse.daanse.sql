@@ -14,6 +14,7 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -83,5 +84,10 @@ class MariaDbMetadataContractTest extends MetadataProviderContract {
     protected List<String> createCommentedFunction() {
         return List.of("CREATE FUNCTION sales.f_answer() RETURNS INT DETERMINISTIC NO SQL COMMENT '"
                 + FUNCTION_COMMENT + "' RETURN 42");
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("information_schema", "mysql", "performance_schema", "sys");
     }
 }

@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
@@ -96,6 +97,18 @@ public class H2MetadataProvider implements MetadataProvider {
     @Override
     public MetadataScope scope() {
         return scope;
+    }
+
+    /**
+     * {@code INFORMATION_SCHEMA}, and {@code PG_CATALOG}, which H2 makes in its PostgreSQL mode. H2
+     * marks neither.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return SystemSchemas.read(connection, """
+                SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA
+                WHERE SCHEMA_NAME IN ('INFORMATION_SCHEMA', 'PG_CATALOG')
+                """);
     }
 
 

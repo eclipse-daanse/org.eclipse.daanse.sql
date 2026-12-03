@@ -18,6 +18,7 @@ import java.sql.JDBCType;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.TypeInfo;
@@ -341,6 +342,19 @@ public interface MetadataProvider {
      */
     default Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog) throws SQLException {
         return Optional.empty();
+    }
+
+    /**
+     * The schemas the database keeps for itself: its dictionary, its information schema, the schemas
+     * of its own components. Named as {@link #getAllSchemas} names a schema, in a database that keeps
+     * its schemas as catalogs (MySQL, MariaDB) these catalogs. The set may name a schema the
+     * connection does not see. Empty where the provider does not know them: then no schema counts as
+     * one.
+     *
+     * @throws SQLException on database access error
+     */
+    default Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return Set.of();
     }
 
     /** Bulk alternative to {@link java.sql.DatabaseMetaData#getTableTypes()}. */

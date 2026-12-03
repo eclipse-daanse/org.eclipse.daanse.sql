@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -75,5 +76,10 @@ class PostgreSqlMetadataContractTest extends MetadataProviderContract {
                 "CREATE FUNCTION sales.f_total(qty INT, INOUT price DECIMAL(10, 2), OUT total DECIMAL(10, 2))"
                         + " LANGUAGE SQL AS 'SELECT price, qty * price'",
                 "GRANT EXECUTE ON FUNCTION sales.f_total(INT) TO PUBLIC");
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("information_schema", "pg_catalog", "pg_toast");
     }
 }

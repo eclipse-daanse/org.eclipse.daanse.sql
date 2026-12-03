@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
@@ -25,6 +26,7 @@ import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
+import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.oracle.OracleContainer;
@@ -228,5 +230,30 @@ class OracleMetadataContractTest extends MetadataProviderContract {
             assertThat(user.getAllRoleMemberships(reader).orElseThrow()).as("plain read rights")
                     .extracting(RoleMembership::role).doesNotContain("R_AUDITED");
         }
+    }
+
+    /**
+     * {@code PUBLIC} is no user, so no schema the provider lists, and none the database keeps for
+     * itself: a PUBLIC synonym that points into a schema of a user is read with that schema and is
+     * named in {@code PUBLIC}, so that leaving out the schemas of the database keeps it.
+     */
+    @Test
+    void publicIsNoSchema() throws SQLException {
+        MetadataProvider provider = provider();
+
+        assertThat(provider.getAllSchemas(connection(), null).orElseThrow())
+                .extracting(SchemaReference::name).doesNotContain("PUBLIC").contains(sales().toUpperCase(Locale.ROOT));
+        assertThat(provider.getSystemSchemas(connection())).doesNotContain("PUBLIC");
+    }
+
+    /** The users Oracle made for itself and its components; their number depends on the release. */
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("SYS", "SYSTEM");
+    }
+
+    @Override
+    protected boolean systemSchemasAreAll() {
+        return false;
     }
 }

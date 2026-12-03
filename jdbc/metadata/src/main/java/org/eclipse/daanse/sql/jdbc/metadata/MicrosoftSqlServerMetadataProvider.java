@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
@@ -167,6 +168,20 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
     @Override
     public Optional<JDBCType> jdbcTypeOf(int vendorTypeCode) {
         return Optional.ofNullable(TYPE_CODES.get(vendorTypeCode));
+    }
+
+    /**
+     * {@code sys}, {@code INFORMATION_SCHEMA} and {@code guest}, which SQL Server makes with the ids 4,
+     * 3 and 2 in every database, and the schema of each fixed database role ({@code db_owner}, …),
+     * which bears the role's name and belongs to it. {@code dbo} (id 1) holds what users make.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return SystemSchemas.read(connection, """
+                SELECT s.name FROM sys.schemas s
+                LEFT JOIN sys.database_principals p ON p.principal_id = s.principal_id
+                WHERE s.schema_id IN (2, 3, 4) OR (p.is_fixed_role = 1 AND p.name = s.name)
+                """);
     }
 
     @Override
