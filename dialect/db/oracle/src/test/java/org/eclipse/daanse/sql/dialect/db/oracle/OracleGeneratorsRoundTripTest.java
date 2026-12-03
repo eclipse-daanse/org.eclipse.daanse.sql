@@ -41,7 +41,7 @@ import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
-import org.eclipse.daanse.sql.jdbc.metadata.OracleMetadataProvider;
+import org.eclipse.daanse.sql.dialect.db.oracle.metadata.OracleMetadataProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;

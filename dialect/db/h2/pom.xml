@@ -25,7 +25,8 @@
   <description>H2 database dialect implementation providing H2-specific SQL
     generation, query optimization, and database feature handling. Supports H2
     embedded and server modes with comprehensive SQL dialect support for
-    analytical and transactional operations.</description>
+    analytical and transactional operations. Holds as well the metadata
+    provider that reads the catalog of the database.</description>
   <dependencies>
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -40,6 +41,11 @@
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.dialect.db.common</artifactId>
       <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.daanse</groupId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.api</artifactId>
+      <version>${project.version}</version>
     </dependency>
     <dependency>
       <groupId>biz.aQute.bnd</groupId>
@@ -59,9 +65,14 @@
     </dependency>
     <dependency>
       <groupId>org.eclipse.daanse</groupId>
-      <artifactId>org.eclipse.daanse.sql.jdbc.record</artifactId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.impl</artifactId>
       <version>${project.version}</version>
       <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.daanse</groupId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.record</artifactId>
+      <version>${project.version}</version>
     </dependency>
   </dependencies>
   <profiles>

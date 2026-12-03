@@ -24,7 +24,7 @@ import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator;
 import org.eclipse.daanse.sql.dialect.db.oracle.OracleDialect;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
-import org.eclipse.daanse.sql.jdbc.metadata.OracleMetadataProvider;
+import org.eclipse.daanse.sql.dialect.db.oracle.metadata.OracleMetadataProvider;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
