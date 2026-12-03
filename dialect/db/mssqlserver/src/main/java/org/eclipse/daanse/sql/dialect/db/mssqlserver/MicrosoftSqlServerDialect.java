@@ -87,7 +87,8 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
      * {@code VARCHAR(n)} counts bytes: the UTF-8 of a national text of n characters overran it (Adventure Works'
      * product descriptions in Arabic, Chinese and Thai). A large object without a length is no SQL Server type
      * ({@code CLOB}) or a single byte ({@code VARBINARY}); n above 4000 national or 8000 other characters or bytes
-     * is {@code MAX}.
+     * is {@code MAX}. A timestamp with time zone is a {@code DATETIMEOFFSET}, with its fractional seconds where they
+     * are given: SQL Server's {@code DATETIME} keeps no offset.
      */
     @Override
     public String nativeType(ColumnMetaData meta) {
@@ -107,6 +108,9 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
                 ? (type == java.sql.JDBCType.BINARY ? "BINARY(" : "VARBINARY(") + size.getAsInt() + ")"
                 : "VARBINARY(MAX)";
         case LONGVARBINARY, BLOB -> "VARBINARY(MAX)";
+        case TIMESTAMP_WITH_TIMEZONE -> meta.decimalDigits().isPresent() && meta.decimalDigits().getAsInt() >= 0
+                && meta.decimalDigits().getAsInt() <= 7 ? "DATETIMEOFFSET(" + meta.decimalDigits().getAsInt() + ")"
+                        : "DATETIMEOFFSET";
         default -> super.nativeType(meta);
         };
     }

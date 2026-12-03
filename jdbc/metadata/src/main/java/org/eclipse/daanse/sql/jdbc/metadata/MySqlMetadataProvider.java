@@ -302,8 +302,8 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         }
-        return Optional.of(DriverMetadata.columns(connection, schemaName, null, tableNamePattern, columnNamePattern,
-                (schema, table, column) -> null, (namespace, table, column, driverDefault) -> {
+        return Optional.of(DriverMetadata.columns(connection, this, schemaName, null, tableNamePattern,
+                columnNamePattern, (schema, table, column) -> null, (namespace, table, column, driverDefault) -> {
                     List<String> key = List.of(table, column);
                     return defaults.containsKey(key) ? defaults.get(key) : driverDefault;
                 }));
@@ -440,7 +440,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not load partitions from INFORMATION_SCHEMA.PARTITIONS: {}", e.getMessage());
+            PassedOver.warn(LOGGER, "partitions", schemaName, "the partitions of its tables", e);
             return List.of();
         }
         return List.copyOf(partitions);
@@ -491,10 +491,21 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            // CHECK_CONSTRAINTS is only available in MySQL 8.0.16+
-            LOGGER.debug("Could not query CHECK_CONSTRAINTS (requires MySQL 8.0.16+)", e);
+            checkConstraintsNotRead(schemaName, e);
         }
         return List.copyOf(constraints);
+    }
+
+    /**
+     * CHECK_CONSTRAINTS is only available in MySQL 8.0.16+; an older server parses a check and
+     * keeps nothing of it, so the snapshot lacks nothing there.
+     */
+    private static void checkConstraintsNotRead(String schemaName, SQLException e) {
+        if (PassedOver.noSuchTable(e)) {
+            LOGGER.debug("Could not query CHECK_CONSTRAINTS (requires MySQL 8.0.16+)", e);
+        } else {
+            PassedOver.warn(LOGGER, "check constraints", schemaName, "its check constraints", e);
+        }
     }
 
 
@@ -526,8 +537,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            // CHECK_CONSTRAINTS is only available in MySQL 8.0.16+
-            LOGGER.debug("Could not query CHECK_CONSTRAINTS (requires MySQL 8.0.16+)", e);
+            checkConstraintsNotRead(schemaName, e);
         }
         return List.copyOf(constraints);
     }
@@ -794,6 +804,8 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 ORDER BY ROUTINE_NAME
                 """;
         List<Procedure> procedures = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "procedure definitions", "procedures",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -806,7 +818,8 @@ public class MySqlMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<ProcedureColumn> cols = paramMap.getOrDefault(specificName, List.of());
 
-                    Optional<String> fullDef = showCreateRoutine(connection, "PROCEDURE", schemaName, routineName);
+                    Optional<String> fullDef = showCreateRoutine(connection, "PROCEDURE", schemaName, routineName,
+                            unread);
 
                     procedures.add(new ProcedureRecord(new ProcedureReference(oSchema, routineName, specificName),
                             Procedure.ProcedureType.NO_RESULT, Optional.ofNullable(remarks), cols,
@@ -815,6 +828,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(procedures);
     }
 
@@ -831,6 +845,8 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 ORDER BY ROUTINE_NAME
                 """;
         List<Function> functions = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "function definitions", "functions",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -843,7 +859,8 @@ public class MySqlMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<FunctionColumn> cols = paramMap.getOrDefault(specificName, List.of());
 
-                    Optional<String> fullDef = showCreateRoutine(connection, "FUNCTION", schemaName, routineName);
+                    Optional<String> fullDef = showCreateRoutine(connection, "FUNCTION", schemaName, routineName,
+                            unread);
 
                     functions.add(new FunctionRecord(new FunctionReference(oSchema, routineName, specificName),
                             Function.FunctionType.NO_TABLE, Optional.ofNullable(remarks), cols,
@@ -852,11 +869,13 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(functions);
     }
 
 
-    private Optional<String> showCreateRoutine(Connection connection, String kind, String schemaName, String name) {
+    private Optional<String> showCreateRoutine(Connection connection, String kind, String schemaName, String name,
+            PassedOver.PerObject unread) {
         String quotedSchema = "`" + schemaName.replace("`", "``") + "`";
         String quotedName = "`" + name.replace("`", "``") + "`";
         String sql = "SHOW CREATE " + kind + " " + quotedSchema + "." + quotedName;
@@ -867,7 +886,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 return Optional.ofNullable(def);
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not retrieve DDL for {} {}.{}: {}", kind, schemaName, name, e.getMessage());
+            unread.failed(name, e);
         }
         return Optional.empty();
     }
@@ -1215,6 +1234,10 @@ public class MySqlMetadataProvider implements MetadataProvider {
                         Optional.of("Y".equalsIgnoreCase(rs.getString("WITH_ADMIN_OPTION")) ? "YES" : "NO")));
             }
         } catch (SQLException e) {
+            // a server before MySQL 8.0 has no roles, and no role_edges either
+            if (!PassedOver.noSuchTable(e)) {
+                PassedOver.warn(LOGGER, "role memberships", "the roles its users and roles hold", e);
+            }
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1243,6 +1266,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
                         org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_UNKNOWN));
             }
         } catch (SQLException e) {
+            PassedOver.warn(LOGGER, "users and roles", "its users and roles", e);
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));

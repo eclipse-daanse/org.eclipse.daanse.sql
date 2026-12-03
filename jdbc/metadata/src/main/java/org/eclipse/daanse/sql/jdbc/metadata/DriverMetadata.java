@@ -10,6 +10,7 @@
 package org.eclipse.daanse.sql.jdbc.metadata;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.JDBCType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -18,6 +19,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 
+import org.eclipse.daanse.sql.jdbc.api.JdbcTypeCodes;
+import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnMetaDataRecord;
@@ -89,26 +92,28 @@ final class DriverMetadata {
 
     /**
      * {@link java.sql.DatabaseMetaData#getColumns}, read left to right, each column with the
-     * driver's remarks or else its comment from {@code comments}. A type code the JDBC types do not
-     * know, as a driver's own, is {@link JDBCType#OTHER}.
+     * driver's remarks or else its comment from {@code comments}, its type code read as
+     * {@link JdbcTypeCodes} reads it with {@code provider}, the provider that reads through the driver.
      */
-    static List<ColumnDefinition> columns(Connection connection, String catalog, String schemaPattern,
-            String tableNamePattern, String columnNamePattern, Comments comments) throws SQLException {
-        return columns(connection, catalog, schemaPattern, tableNamePattern, columnNamePattern, comments,
+    static List<ColumnDefinition> columns(Connection connection, MetadataProvider provider, String catalog,
+            String schemaPattern, String tableNamePattern, String columnNamePattern, Comments comments)
+            throws SQLException {
+        return columns(connection, provider, catalog, schemaPattern, tableNamePattern, columnNamePattern, comments,
                 (namespace, table, column, driverDefault) -> driverDefault);
     }
 
     /**
      * {@link java.sql.DatabaseMetaData#getColumns}, as
-     * {@link #columns(Connection, String, String, String, String, Comments)}, each column with the
-     * default {@code defaults} makes of the driver's.
+     * {@link #columns(Connection, MetadataProvider, String, String, String, String, Comments)}, each
+     * column with the default {@code defaults} makes of the driver's.
      */
-    static List<ColumnDefinition> columns(Connection connection, String catalog, String schemaPattern,
-            String tableNamePattern, String columnNamePattern, Comments comments, Defaults defaults)
-            throws SQLException {
+    static List<ColumnDefinition> columns(Connection connection, MetadataProvider provider, String catalog,
+            String schemaPattern, String tableNamePattern, String columnNamePattern, Comments comments,
+            Defaults defaults) throws SQLException {
         List<ColumnDefinition> columns = new ArrayList<>();
-        try (ResultSet rs = connection.getMetaData().getColumns(catalog, schemaPattern, tableNamePattern,
-                columnNamePattern)) {
+        DatabaseMetaData metaData = connection.getMetaData();
+        JdbcTypeCodes codes = JdbcTypeCodes.forDatabase(provider, metaData);
+        try (ResultSet rs = metaData.getColumns(catalog, schemaPattern, tableNamePattern, columnNamePattern)) {
             while (rs.next()) {
                 String catalogName = rs.getString("TABLE_CAT");
                 String schemaName = rs.getString("TABLE_SCHEM");
@@ -131,12 +136,7 @@ final class DriverMetadata {
                 ColumnMetaData.GeneratedColumn generatedColumn = ColumnMetaData.GeneratedColumn
                         .ofString(rs.getString("IS_GENERATEDCOLUMN"));
 
-                JDBCType jdbcType;
-                try {
-                    jdbcType = JDBCType.valueOf(dataType);
-                } catch (IllegalArgumentException e) {
-                    jdbcType = JDBCType.OTHER;
-                }
+                JDBCType jdbcType = codes.jdbcType(dataType, typeName, tableName, columnName);
                 ColumnMetaData.Nullability nullability = nullable.isPresent()
                         ? ColumnMetaData.Nullability.of(nullable.getAsInt())
                         : ColumnMetaData.Nullability.UNKNOWN;

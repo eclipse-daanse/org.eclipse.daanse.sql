@@ -83,6 +83,8 @@ import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UserDefinedTypeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The MicrosoftSqlServer system-catalog/{@code information_schema} reader — the
@@ -107,6 +109,21 @@ import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
  * </p>
  */
 public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MicrosoftSqlServerMetadataProvider.class);
+
+    /**
+     * SQL Server's type codes outside {@link java.sql.Types} as its driver reports them in the
+     * metadata: those of SQL Server's ODBC types, passed on. They are not the codes of
+     * {@code microsoft.sql.Types}, which are for binding a value: there {@code -150} is
+     * {@code SMALLDATETIME}, {@code -156} {@code SQL_VARIANT} and {@code -157} {@code GEOMETRY}.
+     */
+    static final Map<Integer, JDBCType> TYPE_CODES = Map.ofEntries(
+            Map.entry(-150, JDBCType.OTHER), // sql_variant
+            Map.entry(-153, JDBCType.STRUCT), // a table type, of a table-valued parameter
+            Map.entry(-155, JDBCType.TIMESTAMP_WITH_TIMEZONE), // datetimeoffset
+            Map.entry(-156, JDBCType.OTHER), // vector
+            Map.entry(-157, JDBCType.OTHER)); // json
 
     private final MetadataScope scope;
 
@@ -144,6 +161,12 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
     @Override
     public String scopeRequirement() {
         return "VIEW DEFINITION on the database";
+    }
+
+    /** The codes SQL Server's driver reports beyond those of {@link java.sql.Types}. */
+    @Override
+    public Optional<JDBCType> jdbcTypeOf(int vendorTypeCode) {
+        return Optional.ofNullable(TYPE_CODES.get(vendorTypeCode));
     }
 
     @Override
@@ -227,7 +250,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
     @Override
     public Optional<List<ColumnDefinition>> getAllColumnDefinitions(Connection connection, String catalog,
             String schemaPattern, String tableNamePattern, String columnNamePattern) throws SQLException {
-        return Optional.of(DriverMetadata.columns(connection, catalog, schemaPattern, tableNamePattern,
+        return Optional.of(DriverMetadata.columns(connection, this, catalog, schemaPattern, tableNamePattern,
                 columnNamePattern, objectComments(connection, schemaPattern)));
     }
 
@@ -444,6 +467,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
+            PassedOver.warn(LOGGER, "partitions", schemaName, "the partitions of its tables", e);
             return List.of();
         }
         return List.copyOf(partitions);

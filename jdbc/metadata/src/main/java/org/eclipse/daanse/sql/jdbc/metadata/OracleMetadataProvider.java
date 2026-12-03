@@ -129,6 +129,34 @@ public class OracleMetadataProvider implements MetadataProvider {
 
     private static final Pattern TOKEN = Pattern.compile("\\{([A-Z_]+)\\}");
 
+    /**
+     * Oracle's type codes outside {@link java.sql.Types}, all of {@code oracle.jdbc.OracleTypes}. In the
+     * metadata the driver reports the timestamps with time zone, the intervals, {@code BINARY_FLOAT},
+     * {@code BINARY_DOUBLE} and {@code BFILE}, from version 23.26 on also {@code VECTOR} and
+     * {@code JSON}; the others are codes for binding a value.
+     */
+    static final Map<Integer, JDBCType> TYPE_CODES = Map.ofEntries(
+            Map.entry(-100, JDBCType.TIMESTAMP), // TIMESTAMPNS
+            Map.entry(-101, JDBCType.TIMESTAMP_WITH_TIMEZONE), // TIMESTAMPTZ
+            Map.entry(-102, JDBCType.TIMESTAMP_WITH_TIMEZONE), // TIMESTAMPLTZ
+            Map.entry(-103, JDBCType.OTHER), // INTERVALYM
+            Map.entry(-104, JDBCType.OTHER), // INTERVALDS
+            Map.entry(-105, JDBCType.OTHER), // VECTOR
+            Map.entry(-106, JDBCType.OTHER), // VECTOR_INT8
+            Map.entry(-107, JDBCType.OTHER), // VECTOR_FLOAT32
+            Map.entry(-108, JDBCType.OTHER), // VECTOR_FLOAT64
+            Map.entry(-109, JDBCType.OTHER), // VECTOR_BINARY
+            Map.entry(-10, JDBCType.REF_CURSOR), // CURSOR
+            Map.entry(-13, JDBCType.OTHER), // BFILE
+            Map.entry(-14, JDBCType.OTHER), // PLSQL_INDEX_TABLE
+            Map.entry(100, JDBCType.REAL), // BINARY_FLOAT
+            Map.entry(101, JDBCType.DOUBLE), // BINARY_DOUBLE
+            Map.entry(252, JDBCType.BOOLEAN), // PLSQL_BOOLEAN
+            Map.entry(999, JDBCType.CHAR), // FIXED_CHAR
+            Map.entry(2007, JDBCType.OTHER), // OPAQUE
+            Map.entry(2008, JDBCType.STRUCT), // JAVA_STRUCT
+            Map.entry(2016, JDBCType.OTHER)); // JSON
+
     private final MetadataScope scope;
 
     public OracleMetadataProvider() {
@@ -171,6 +199,12 @@ public class OracleMetadataProvider implements MetadataProvider {
     @Override
     public String scopeRequirement() {
         return "SELECT_CATALOG_ROLE or SELECT ANY DICTIONARY";
+    }
+
+    /** The codes Oracle's driver reports beyond those of {@link java.sql.Types}. */
+    @Override
+    public Optional<JDBCType> jdbcTypeOf(int vendorTypeCode) {
+        return Optional.ofNullable(TYPE_CODES.get(vendorTypeCode));
     }
 
     @Override
@@ -285,14 +319,16 @@ public class OracleMetadataProvider implements MetadataProvider {
                 """);
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "triggers", "trigger bodies", "their bodies");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    triggers.add(readTrigger(rs, schemaName));
+                    triggers.add(readTrigger(rs, schemaName, unread));
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(triggers);
     }
 
@@ -307,15 +343,17 @@ public class OracleMetadataProvider implements MetadataProvider {
                 """);
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "triggers", "trigger bodies", "their bodies");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             ps.setString(2, tableName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    triggers.add(readTrigger(rs, schemaName));
+                    triggers.add(readTrigger(rs, schemaName, unread));
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(triggers);
     }
 
@@ -399,7 +437,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read synonyms from {}: {}", view("SYNONYMS"), e.getMessage());
+            PassedOver.warn(LOGGER, "synonyms", schemaName, "its synonyms", e);
             return List.of();
         }
         return List.copyOf(synonyms.values());
@@ -766,6 +804,7 @@ public class OracleMetadataProvider implements MetadataProvider {
         }
 
         // Fall back to TEXT column (LONG type, may have issues)
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "view definitions", "views", "their text");
         try {
             String sqlFallback = dictionary("""
                     SELECT VIEW_NAME, TEXT FROM {VIEWS} WHERE OWNER = ? ORDER BY VIEW_NAME
@@ -779,7 +818,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                         try {
                             viewBody = rs.getString("TEXT");
                         } catch (SQLException ex) {
-                            LOGGER.debug("Could not read TEXT column for view {}", viewName, ex);
+                            unread.failed(viewName, ex);
                             viewBody = null;
                         }
 
@@ -792,8 +831,9 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read view definitions from {}", view("VIEWS"), e);
+            PassedOver.warn(LOGGER, "view definitions", schemaName, "the text of its views", e);
         }
+        unread.report(schemaName);
         return List.copyOf(views);
     }
 
@@ -836,7 +876,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read materialized views from {}: {}", view("MVIEWS"), e.getMessage());
+            PassedOver.warn(LOGGER, "materialized views", schemaName, "its materialized views", e);
             return List.of();
         }
         return List.copyOf(result);
@@ -857,6 +897,8 @@ public class OracleMetadataProvider implements MetadataProvider {
                 ORDER BY OBJECT_NAME
                 """);
         List<Procedure> procedures = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "procedure definitions", "procedures",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -866,7 +908,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<ProcedureColumn> cols = paramMap.getOrDefault(objectName, List.of());
                     Optional<String> body = Optional.ofNullable(sourceMap.get(objectName));
-                    Optional<String> fullDef = getMetadataDdl(connection, "PROCEDURE", schemaName, objectName);
+                    Optional<String> fullDef = getMetadataDdl(connection, "PROCEDURE", schemaName, objectName, unread);
                     Optional<Instant> lastMod = Optional.ofNullable(lastDdlMap.get(objectName));
 
                     procedures.add(new ProcedureRecord(new ProcedureReference(oSchema, objectName),
@@ -875,6 +917,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(procedures);
     }
 
@@ -893,6 +936,8 @@ public class OracleMetadataProvider implements MetadataProvider {
                 ORDER BY OBJECT_NAME
                 """);
         List<Function> functions = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "function definitions", "functions",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -902,7 +947,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<FunctionColumn> cols = paramMap.getOrDefault(objectName, List.of());
                     Optional<String> body = Optional.ofNullable(sourceMap.get(objectName));
-                    Optional<String> fullDef = getMetadataDdl(connection, "FUNCTION", schemaName, objectName);
+                    Optional<String> fullDef = getMetadataDdl(connection, "FUNCTION", schemaName, objectName, unread);
                     Optional<Instant> lastMod = Optional.ofNullable(lastDdlMap.get(objectName));
 
                     functions.add(new FunctionRecord(new FunctionReference(oSchema, objectName),
@@ -911,6 +956,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(functions);
     }
 
@@ -938,8 +984,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read LAST_DDL_TIME for {} from {}: {}", objectType, view("OBJECTS"),
-                    e.getMessage());
+            PassedOver.warn(LOGGER, "routine changes", schemaName, "when its routines were last changed", e);
             return Map.of();
         }
         return result;
@@ -966,7 +1011,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read {} for type {}: {}", view("SOURCE"), type, e.getMessage());
+            PassedOver.warn(LOGGER, "routine bodies", schemaName, "the bodies of its routines", e);
             return Map.of();
         }
         Map<String, String> result = new LinkedHashMap<>();
@@ -976,7 +1021,7 @@ public class OracleMetadataProvider implements MetadataProvider {
 
 
     private Optional<String> getMetadataDdl(Connection connection, String objectType, String schemaName,
-            String objectName) {
+            String objectName, PassedOver.PerObject unread) {
         // DBMS_METADATA.GET_DDL returns a CLOB with the full CREATE statement.
         String sql = "SELECT DBMS_METADATA.GET_DDL(?, ?, ?) FROM DUAL";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -990,7 +1035,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not retrieve DDL for {} {}.{}: {}", objectType, schemaName, objectName, e.getMessage());
+            unread.failed(objectName, e);
         }
         return Optional.empty();
     }
@@ -1131,7 +1176,7 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
 
-    private Trigger readTrigger(ResultSet rs, String schemaName) throws SQLException {
+    private Trigger readTrigger(ResultSet rs, String schemaName, PassedOver.PerObject unread) throws SQLException {
         String triggerName = rs.getString("TRIGGER_NAME");
         String tableName = rs.getString("TABLE_NAME");
         String triggerType = rs.getString("TRIGGER_TYPE");
@@ -1143,7 +1188,7 @@ public class OracleMetadataProvider implements MetadataProvider {
         try {
             triggerBody = rs.getString("TRIGGER_BODY");
         } catch (SQLException e) {
-            LOGGER.debug("Could not read TRIGGER_BODY for trigger {}", triggerName, e);
+            unread.failed(triggerName, e);
             triggerBody = null;
         }
 
@@ -1286,6 +1331,8 @@ public class OracleMetadataProvider implements MetadataProvider {
                     """);
         }
         List<CheckConstraint> constraints = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "check constraints", "conditions",
+                "the conditions of these checks");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             if (tableName != null) {
@@ -1299,7 +1346,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                     try {
                         checkClause = rs.getString("SEARCH_CONDITION");
                     } catch (SQLException e) {
-                        LOGGER.debug("Could not read SEARCH_CONDITION for constraint {}", constraintName, e);
+                        unread.failed(constraintName, e);
                         checkClause = null;
                     }
                     if (checkClause != null && checkClause.matches(NOT_NULL_CONDITION)) {
@@ -1314,6 +1361,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(constraints);
     }
 
@@ -1535,7 +1583,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read table privileges from {}: {}", view("TAB_PRIVS"), e.getMessage());
+            PassedOver.warn(LOGGER, "table privileges", schemaName, "the privileges on its tables and views", e);
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1616,7 +1664,9 @@ public class OracleMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not read column privileges from {}: {}", view("COL_PRIVS"), e.getMessage());
+            // read table by table: the caller says at WARN how many tables were not read
+            LOGGER.debug("column privileges: {}.{} not read: {} (SQLState {})", schemaName, tableName,
+                    e.getMessage(), e.getSQLState());
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
