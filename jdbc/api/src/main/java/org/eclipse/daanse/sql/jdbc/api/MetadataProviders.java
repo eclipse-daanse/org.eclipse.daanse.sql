@@ -11,34 +11,21 @@
  *   SmartCity Jena - initial
  *   Stefan Bischof (bipolis.org) - initial
  */
-package org.eclipse.daanse.sql.jdbc.metadata;
+package org.eclipse.daanse.sql.jdbc.api;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-
-import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
-import org.eclipse.daanse.sql.jdbc.api.MetadataProviderFactory;
-import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
+import java.util.ServiceLoader;
 
 /**
- * Static resolver over the engine {@link MetadataProviderFactory} implementations for
- * non-OSGi consumers (e.g. CWM snapshot code): picks the engine-specific
- * {@link MetadataProvider} by database product name. MariaDB is checked BEFORE MySQL —
- * a MariaDB server on the MySQL driver may report "MySQL", the reverse never happens.
+ * Outside OSGi, where the {@link MetadataProviderFactory} implementations are no services: each
+ * database module lists its factory for {@link ServiceLoader}, which loads through the context class
+ * loader of the calling thread. The factories claim disjoint product names, so their order does not
+ * matter; a MariaDB server on the MySQL driver may report "MySQL" and then gets the MySQL provider.
  */
 public final class MetadataProviders {
-
-    private static final List<MetadataProviderFactory> FACTORIES = List.of(
-        new MariaDbMetadataProviderFactory(),
-        new MySqlMetadataProviderFactory(),
-        new PostgreSqlMetadataProviderFactory(),
-        new MicrosoftSqlServerMetadataProviderFactory(),
-        new OracleMetadataProviderFactory(),
-        new H2MetadataProviderFactory(),
-        new DuckDbMetadataProviderFactory());
 
     private MetadataProviders() {
     }
@@ -63,7 +50,8 @@ public final class MetadataProviders {
      */
     public static Optional<MetadataProvider> forProductName(String databaseProductName, MetadataScope scope) {
         Objects.requireNonNull(scope, "scope");
-        return FACTORIES.stream()
+        return ServiceLoader.load(MetadataProviderFactory.class).stream()
+            .map(ServiceLoader.Provider::get)
             .filter(f -> f.supports(databaseProductName))
             .findFirst()
             .map(factory -> factory.createProvider(scope));
@@ -72,6 +60,10 @@ public final class MetadataProviders {
     /**
      * Resolves via {@code connection.getMetaData().getDatabaseProductName()}, reading in
      * {@link MetadataScope#DATABASE}.
+     *
+     * @param connection the connection whose database is read
+     * @return the provider, or empty where no provider serves the database
+     * @throws SQLException on database access error
      */
     public static Optional<MetadataProvider> forConnection(Connection connection) throws SQLException {
         return forConnection(connection, MetadataScope.DATABASE);

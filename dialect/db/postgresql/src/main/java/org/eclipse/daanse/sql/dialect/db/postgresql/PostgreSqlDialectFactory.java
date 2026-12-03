@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class PostgreSqlDialectFactory extends AbstractDialectFactory<PostgreSqlDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "postgresql");
+    }
+
+    @Override
     public Function<DialectInitData, PostgreSqlDialect> getConstructorFunction() {
         return PostgreSqlDialect::new;
     }

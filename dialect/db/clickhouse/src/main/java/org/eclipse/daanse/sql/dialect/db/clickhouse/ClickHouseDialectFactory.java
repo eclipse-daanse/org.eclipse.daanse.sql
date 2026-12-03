@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class ClickHouseDialectFactory extends AbstractDialectFactory<ClickHouseDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "clickhouse");
+    }
+
+    @Override
     public Function<DialectInitData, ClickHouseDialect> getConstructorFunction() {
         return ClickHouseDialect::new;
     }

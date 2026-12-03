@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class HiveDialectFactory extends AbstractDialectFactory<HiveDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "hive");
+    }
+
+    @Override
     public Function<DialectInitData, HiveDialect> getConstructorFunction() {
         return HiveDialect::new;
     }

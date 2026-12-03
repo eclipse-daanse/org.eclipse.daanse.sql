@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class OracleDialectFactory extends AbstractDialectFactory<OracleDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "oracle");
+    }
+
+    @Override
     public Function<DialectInitData, OracleDialect> getConstructorFunction() {
         return OracleDialect::new;
     }

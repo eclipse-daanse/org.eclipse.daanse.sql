@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class H2DialectFactory extends AbstractDialectFactory<H2Dialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "h2");
+    }
+
+    @Override
     public Function<DialectInitData, H2Dialect> getConstructorFunction() {
         return H2Dialect::new;
     }

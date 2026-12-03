@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class MicrosoftSqlServerDialectFactory extends AbstractDialectFactory<MicrosoftSqlServerDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "microsoft sql server");
+    }
+
+    @Override
     public Function<DialectInitData, MicrosoftSqlServerDialect> getConstructorFunction() {
         return MicrosoftSqlServerDialect::new;
     }

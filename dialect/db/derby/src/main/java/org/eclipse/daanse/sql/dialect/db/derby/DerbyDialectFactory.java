@@ -27,6 +27,11 @@ import org.osgi.service.component.annotations.ServiceScope;
 public class DerbyDialectFactory extends AbstractDialectFactory<DerbyDialect> {
 
     @Override
+    public boolean supports(String databaseProductName) {
+        return productHolds(databaseProductName, "derby");
+    }
+
+    @Override
     public Function<DialectInitData, DerbyDialect> getConstructorFunction() {
         return DerbyDialect::new;
     }
