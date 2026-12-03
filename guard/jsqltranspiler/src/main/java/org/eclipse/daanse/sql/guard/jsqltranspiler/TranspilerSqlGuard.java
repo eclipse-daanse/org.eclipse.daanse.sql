@@ -66,6 +66,8 @@ public class TranspilerSqlGuard implements SqlGuard {
 
     /** The longest statement text the guard reads, in characters. */
     static final int MAX_STATEMENT_LENGTH = 100_000;
+    /** How much of a statement, or of a message that quotes one, the log shows, in characters. */
+    static final int LOGGED_LENGTH = 300;
     private static final Logger LOGGER = LoggerFactory.getLogger(TranspilerSqlGuard.class);
     private JdbcMetaData jdbcMetaDataToCopy;
     private CanonicalNames canonicalNames;
@@ -85,14 +87,17 @@ public class TranspilerSqlGuard implements SqlGuard {
     @Override
     public String guard(String sqlStr) throws GuardException {
 
-        LOGGER.atInfo().log("guard incoming: {}", sqlStr);
-
         if (sqlStr == null || sqlStr.trim().isEmpty()) {
+            LOGGER.atInfo().log("guard incoming: an empty statement, refused");
             throw new EmptyStatementGuardException();
         }
         if (sqlStr.length() > MAX_STATEMENT_LENGTH) {
+            // refused unread: the log learns how long it was, nothing of what it says
+            LOGGER.atInfo().log("guard incoming: {} characters, refused: {}", sqlStr.length(), STATEMENT_TOO_LONG);
             throw new GuardException(STATEMENT_TOO_LONG);
         }
+
+        LOGGER.atInfo().addArgument(() -> loggable(sqlStr)).log("guard incoming: {}");
 
         // the resolvers write derived tables into the meta data they are given: each
         // statement gets its own copy, so that no statement changes what the next may read
@@ -205,7 +210,7 @@ public class TranspilerSqlGuard implements SqlGuard {
                 // the text, read again as the database reads it, must hold what was checked
                 WrittenStatementCheck.check(rewritten, st, dialect);
 
-                LOGGER.atInfo().log("guard outgoing: {}", rewritten);
+                LOGGER.atInfo().addArgument(() -> loggable(rewritten)).log("guard outgoing: {}");
 
                 return rewritten;
 
@@ -219,16 +224,17 @@ public class TranspilerSqlGuard implements SqlGuard {
             | TableNotDeclaredException | TableNotFoundException ex) {
             throw new UnresolvableObjectsGuardException(ex.getMessage());
         } catch (StatementPolicy.DisallowedFunctionException ex) {
-            LOGGER.atInfo().log("{}: {}", QUERY_HAS_DISAllOWED_FUNCTIONS, ex.name);
+            LOGGER.atInfo().addArgument(QUERY_HAS_DISAllOWED_FUNCTIONS).addArgument(() -> loggable(ex.name))
+                    .log("{}: {}");
             throw new GuardException(QUERY_HAS_DISAllOWED_FUNCTIONS);
         } catch (StatementPolicy.RefusedException | AstWalk.UnreadableNodeException ex) {
-            LOGGER.atInfo().log(ex.getMessage());
+            LOGGER.atInfo().addArgument(() -> loggable(ex.getMessage())).log("{}");
             throw new GuardException(ex.getMessage());
         } catch (StackOverflowError ex) {
             // a statement nested too deeply for the parser or a resolver: refused, not thrown
             throw new GuardException(STATEMENT_TOO_DEEP);
         } catch (CanonicalNames.NameException ex) {
-            LOGGER.atInfo().log(ex.getMessage());
+            LOGGER.atInfo().addArgument(() -> loggable(ex.getMessage())).log("{}");
             throw new UnresolvableObjectsGuardException(ex.getMessage());
         } catch (RuntimeException ex) {
             // Fail closed: any unexpected error while validating untrusted SQL must
@@ -237,6 +243,38 @@ public class TranspilerSqlGuard implements SqlGuard {
             throw new GuardException(COULD_NOT_VALIDATE);
         }
 
+    }
+
+    /**
+     * A text of the caller as the log shows it: its first {@link #LOGGED_LENGTH} characters and,
+     * where it is longer, how long it is. Line breaks, and every other control character but the tab,
+     * are written as escapes, so that no text can fill the log or begin a line of its own in it.
+     */
+    static String loggable(String text) {
+        if (text == null) {
+            return "null";
+        }
+        int end = Math.min(text.length(), LOGGED_LENGTH);
+        if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        StringBuilder logged = new StringBuilder(end + 32);
+        for (int i = 0; i < end; i++) {
+            char c = text.charAt(i);
+            if (c == '\n') {
+                logged.append("\\n");
+            } else if (c == '\r') {
+                logged.append("\\r");
+            } else if (c != '\t' && (Character.isISOControl(c) || c == '\u2028' || c == '\u2029')) {
+                logged.append(String.format("\\u%04x", (int) c));
+            } else {
+                logged.append(c);
+            }
+        }
+        if (end < text.length()) {
+            logged.append("... (").append(text.length()).append(" characters)");
+        }
+        return logged.toString();
     }
 
     /**
@@ -277,7 +315,9 @@ public class TranspilerSqlGuard implements SqlGuard {
                 || features.may(StmtFeature.MODIFIES_TRANSACTION)
                 || features.may(StmtFeature.OPAQUE);
         if (sideEffect || !features.returnsResultSet()) {
-            LOGGER.atInfo().log("{} features: {}", STATEMENT_HAS_SIDE_EFFECTS, features);
+            // the features list the references they could not resolve, names taken from the statement
+            LOGGER.atInfo().addArgument(STATEMENT_HAS_SIDE_EFFECTS)
+                    .addArgument(() -> loggable(String.valueOf(features))).log("{} features: {}");
             throw new GuardException(STATEMENT_HAS_SIDE_EFFECTS);
         }
     }
