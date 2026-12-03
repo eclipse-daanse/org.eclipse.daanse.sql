@@ -27,6 +27,9 @@ import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
+import org.eclipse.daanse.sql.model.schema.Trigger;
+import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
+import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.oracle.OracleContainer;
@@ -244,6 +247,98 @@ class OracleMetadataContractTest extends MetadataProviderContract {
         assertThat(provider.getAllSchemas(connection(), null).orElseThrow())
                 .extracting(SchemaReference::name).doesNotContain("PUBLIC").contains(sales().toUpperCase(Locale.ROOT));
         assertThat(provider.getSystemSchemas(connection())).doesNotContain("PUBLIC");
+    }
+
+    /**
+     * A trigger of the snapshot fires on a table or a view: those on a schema (DDL, LOGOFF) and on the
+     * database (STARTUP) are not read, the table and view triggers beside them are, with their events.
+     * A trigger {@code TRG_A} owns on a table of {@code TRG_B} is read once, with its table, in
+     * {@code TRG_B}.
+     */
+    @Test
+    void theTriggersOnATableOrAViewAreReadInTheSchemaOfTheirTable() throws SQLException {
+        try (var s = system.createStatement()) {
+            s.execute("CREATE USER TRG_A NO AUTHENTICATION QUOTA UNLIMITED ON USERS");
+            s.execute("CREATE USER TRG_B NO AUTHENTICATION QUOTA UNLIMITED ON USERS");
+        }
+        try (var s = system.createStatement()) {
+            // the owner of a trigger on the database needs the right to administer such triggers
+            for (String sql : List.of("GRANT ADMINISTER DATABASE TRIGGER TO TRG_A",
+                    "CREATE TABLE TRG_A.items (id INT PRIMARY KEY, qty INT)",
+                    "CREATE VIEW TRG_A.v_items AS SELECT id, qty FROM TRG_A.items",
+                    "CREATE TABLE TRG_B.orders (id INT PRIMARY KEY)",
+                    "CREATE TRIGGER TRG_A.trg_items BEFORE INSERT OR UPDATE ON TRG_A.items FOR EACH ROW\n"
+                            + "BEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_A.trg_v_items INSTEAD OF DELETE ON TRG_A.v_items FOR EACH ROW\n"
+                            + "BEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_A.trg_orders AFTER DELETE ON TRG_B.orders FOR EACH ROW\nBEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_A.trg_created AFTER CREATE ON TRG_A.SCHEMA\nBEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_A.trg_logoff BEFORE LOGOFF ON TRG_A.SCHEMA\nBEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_A.trg_started AFTER STARTUP ON DATABASE\nBEGIN NULL; END;")) {
+                s.execute(sql);
+            }
+            MetadataProvider provider = provider();
+            List<Trigger> ofA = provider.getAllTriggers(connection(), null, "TRG_A");
+            List<Trigger> ofB = provider.getAllTriggers(connection(), null, "TRG_B");
+
+            assertThat(ofA).extracting(Trigger::name, t -> t.table().name(), Trigger::timing, Trigger::events)
+                    .containsExactlyInAnyOrder(
+                            tuple("TRG_ITEMS", "ITEMS", TriggerTiming.BEFORE,
+                                    List.of(TriggerEvent.INSERT, TriggerEvent.UPDATE)),
+                            tuple("TRG_V_ITEMS", "V_ITEMS", TriggerTiming.INSTEAD_OF, List.of(TriggerEvent.DELETE)));
+            assertThat(ofB).extracting(Trigger::name, t -> t.table().name(), Trigger::timing, Trigger::events)
+                    .containsExactly(tuple("TRG_ORDERS", "ORDERS", TriggerTiming.AFTER, List.of(TriggerEvent.DELETE)));
+            assertThat(ofA).allSatisfy(t -> assertThat(t.table().schema()).map(SchemaReference::name)
+                    .contains("TRG_A"));
+            assertThat(ofB).allSatisfy(t -> assertThat(t.table().schema()).map(SchemaReference::name)
+                    .contains("TRG_B"));
+            assertThat(provider.getTriggers(connection(), null, "TRG_B", "ORDERS")).extracting(Trigger::name)
+                    .containsExactly("TRG_ORDERS");
+            assertThat(provider.getTriggers(connection(), null, "TRG_A", "ITEMS")).extracting(Trigger::name)
+                    .containsExactly("TRG_ITEMS");
+        } finally {
+            try (var s = system.createStatement()) {
+                s.execute("DROP USER TRG_A CASCADE");
+                s.execute("DROP USER TRG_B CASCADE");
+            }
+        }
+    }
+
+    /**
+     * A trigger on a nested table column of a view fires on the rows of the collection, not on the view: the
+     * snapshot has no place for it, and both readings leave it out. The trigger on the view itself is read. The
+     * warning that names the trigger left out is {@code PassedOver.leftOut}'s, which {@code PassedOverTest} checks;
+     * the provider's own logger is out of a test's reach.
+     */
+    @Test
+    void aTriggerOnANestedTableColumnOfAViewIsLeftOut() throws SQLException {
+        try (var s = system.createStatement()) {
+            s.execute("CREATE USER TRG_N NO AUTHENTICATION QUOTA UNLIMITED ON USERS");
+        }
+        try (var s = system.createStatement()) {
+            for (String sql : List.of("CREATE TYPE TRG_N.phones AS TABLE OF VARCHAR2(20)",
+                    "CREATE TABLE TRG_N.people (id NUMBER PRIMARY KEY, nums TRG_N.phones)"
+                            + " NESTED TABLE nums STORE AS people_nums",
+                    "CREATE VIEW TRG_N.v_people AS SELECT id, nums FROM TRG_N.people",
+                    "CREATE TRIGGER TRG_N.trg_nested INSTEAD OF INSERT ON NESTED TABLE nums OF TRG_N.v_people"
+                            + " FOR EACH ROW\nBEGIN NULL; END;",
+                    "CREATE TRIGGER TRG_N.trg_v_people INSTEAD OF INSERT ON TRG_N.v_people FOR EACH ROW\n"
+                            + "BEGIN NULL; END;")) {
+                s.execute(sql);
+            }
+            MetadataProvider provider = provider();
+
+            assertThat(provider.getAllTriggers(connection(), null, "TRG_N"))
+                    .extracting(Trigger::name, t -> t.table().name(), Trigger::timing, Trigger::events)
+                    .containsExactly(
+                            tuple("TRG_V_PEOPLE", "V_PEOPLE", TriggerTiming.INSTEAD_OF, List.of(TriggerEvent.INSERT)));
+            assertThat(provider.getTriggers(connection(), null, "TRG_N", "V_PEOPLE")).extracting(Trigger::name)
+                    .containsExactly("TRG_V_PEOPLE");
+        } finally {
+            try (var s = system.createStatement()) {
+                s.execute("DROP USER TRG_N CASCADE");
+            }
+        }
     }
 
     /** The users Oracle made for itself and its components; their number depends on the release. */

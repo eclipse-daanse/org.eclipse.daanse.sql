@@ -619,6 +619,9 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
             org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
             org.eclipse.daanse.sql.model.schema.TableReference table,
             org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition, String body) {
+        if (timing == org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming.COMPOUND) {
+            return createCompoundTrigger(triggerName, List.of(event), table, whenCondition, body, false);
+        }
         if (body == null || body.isBlank()) {
             throw new IllegalArgumentException("body must not be blank for SQL Server CREATE TRIGGER");
         }

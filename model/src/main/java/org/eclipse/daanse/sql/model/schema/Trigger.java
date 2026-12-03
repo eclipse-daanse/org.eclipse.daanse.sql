@@ -60,7 +60,10 @@ public interface Trigger extends Named {
     /** @return the full CREATE TRIGGER definition, or empty if not available */
     Optional<String> fullDefinition();
 
-    /** @return "ROW" or "STATEMENT", or empty if not applicable */
+    /**
+     * @return "ROW" or "STATEMENT", or empty if not applicable, as for a {@link TriggerTiming#COMPOUND} trigger,
+     *         whose body may hold code for both
+     */
     Optional<String> orientation();
 
     /** When the trigger body fires relative to the triggering DML. */
@@ -70,7 +73,13 @@ public interface Trigger extends Named {
         /** Fires after the DML applies to the table. */
         AFTER,
         /** Fires in place of the DML; commonly used for views. */
-        INSTEAD_OF
+        INSTEAD_OF,
+        /**
+         * Oracle's compound trigger, {@code FOR event ON table COMPOUND TRIGGER}: its body holds a section for each
+         * timing point it fires at, before and after the statement and each row, and declarations they share. It
+         * has no single timing and no single orientation; its body starts with {@code COMPOUND TRIGGER}.
+         */
+        COMPOUND
     }
 
     /** Which DML statement kind activates the trigger. */

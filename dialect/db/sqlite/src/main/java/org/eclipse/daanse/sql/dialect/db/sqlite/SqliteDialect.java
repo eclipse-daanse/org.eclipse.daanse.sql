@@ -291,6 +291,9 @@ public class SqliteDialect extends AbstractJdbcDialect {
     @Override
     public String createTrigger(String triggerName, Trigger.TriggerTiming timing, Trigger.TriggerEvent event,
             TableReference table, Trigger.TriggerScope scope, String whenCondition, String body, boolean orReplace) {
+        if (timing == Trigger.TriggerTiming.COMPOUND) {
+            return createCompoundTrigger(triggerName, List.of(event), table, whenCondition, body, orReplace);
+        }
         if (scope == Trigger.TriggerScope.STATEMENT) {
             throw new UnsupportedOperationException(
                     "SQLite has row triggers only: FOR EACH STATEMENT of " + triggerName + " cannot be written");

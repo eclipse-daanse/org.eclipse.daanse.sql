@@ -949,9 +949,19 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
 
     // -------------------- DDL — triggers --------------------
 
-    /** Render the SQL keyword for a {@link Trigger.TriggerTiming}. */
+    /**
+     * Render the SQL keyword for a {@link Trigger.TriggerTiming}.
+     *
+     * @throws IllegalArgumentException for {@link Trigger.TriggerTiming#COMPOUND}, whose body names its timing points
+     */
     static String triggerTimingKeyword(Trigger.TriggerTiming t) {
-        return t == Trigger.TriggerTiming.INSTEAD_OF ? "INSTEAD OF" : t.name();
+        return switch (t) {
+        case BEFORE -> "BEFORE";
+        case AFTER -> "AFTER";
+        case INSTEAD_OF -> "INSTEAD OF";
+        case COMPOUND -> throw new IllegalArgumentException(
+                "a compound trigger has no timing keyword: its body names its timing points");
+        };
     }
 
     default String createTrigger(String triggerName, Trigger.TriggerTiming timing, Trigger.TriggerEvent event,
@@ -959,8 +969,18 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
         return createTrigger(triggerName, timing, event, table, scope, whenCondition, body, false);
     }
 
+    /**
+     * {@code CREATE [OR REPLACE] TRIGGER name timing event ON table FOR EACH … [WHEN (condition)] body}; a
+     * {@link Trigger.TriggerTiming#COMPOUND} trigger as {@link #createCompoundTrigger} writes it, the scope left
+     * out.
+     *
+     * @throws UnsupportedOperationException of a compound trigger where the dialect has none
+     */
     default String createTrigger(String triggerName, Trigger.TriggerTiming timing, Trigger.TriggerEvent event,
             TableReference table, Trigger.TriggerScope scope, String whenCondition, String body, boolean orReplace) {
+        if (timing == Trigger.TriggerTiming.COMPOUND) {
+            return createCompoundTrigger(triggerName, List.of(event), table, whenCondition, body, orReplace);
+        }
         if (body == null || body.isBlank()) {
             throw new IllegalArgumentException("body must not be blank for CREATE TRIGGER");
         }
@@ -977,6 +997,20 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
         }
         sb.append(' ').append(body);
         return sb.toString();
+    }
+
+    /**
+     * A {@link Trigger.TriggerTiming#COMPOUND compound trigger} on {@code table}, one trigger for all of
+     * {@code events}: the body, from {@code COMPOUND TRIGGER} to its {@code END}, holds the code of each timing point.
+     * Only Oracle has compound triggers. Written as a trigger of one timing it would fire at the wrong time, so a
+     * dialect without them writes none.
+     *
+     * @throws UnsupportedOperationException where the dialect has no compound trigger
+     */
+    default String createCompoundTrigger(String triggerName, List<Trigger.TriggerEvent> events, TableReference table,
+            String whenCondition, String body, boolean orReplace) {
+        throw new UnsupportedOperationException(
+                "This dialect has no compound trigger: " + triggerName + " cannot be written");
     }
 
     /**

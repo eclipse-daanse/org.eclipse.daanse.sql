@@ -74,6 +74,15 @@ class PassedOverTest {
     }
 
     @Test
+    void anObjectLeftOutIsAWarningThatSaysWhy() {
+        PassedOver.leftOut(logger, "triggers", "SHOP", "V_PEOPLE", "TRG_NESTED",
+                "it fires on a nested table column, which the snapshot has no place for", "\"NUMS\"");
+
+        assertThat(lines()).containsExactly("WARN triggers: TRG_NESTED on V_PEOPLE in schema SHOP left out, it fires "
+                + "on a nested table column, which the snapshot has no place for: \"NUMS\"");
+    }
+
+    @Test
     void aMissingDictionaryTableIsTold() {
         assertThat(PassedOver.noSuchTable(new SQLException("Table 'mysql.role_edges' doesn't exist", "42S02")))
                 .isTrue();
