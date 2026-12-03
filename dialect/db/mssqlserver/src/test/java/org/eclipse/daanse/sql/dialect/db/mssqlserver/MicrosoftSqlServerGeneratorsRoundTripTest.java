@@ -26,7 +26,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
-import org.eclipse.daanse.sql.jdbc.metadata.MicrosoftSqlServerMetadataProvider;
+import org.eclipse.daanse.sql.dialect.db.mssqlserver.metadata.MicrosoftSqlServerMetadataProvider;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;

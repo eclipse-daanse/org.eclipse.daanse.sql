@@ -25,13 +25,13 @@
   <description>Oracle database dialect implementation providing Oracle-specific
     SQL generation, query optimization, and advanced database feature handling.
     Supports Oracle-specific data types, functions, PL/SQL constructs, and
-    enterprise-grade analytical capabilities for OLAP operations.</description>
+    enterprise-grade analytical capabilities for OLAP operations. Holds as well the metadata
+    provider that reads the catalog of the database.</description>
   <dependencies>
     <dependency>
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.api</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -51,7 +51,6 @@
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.record</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>biz.aQute.bnd</groupId>
@@ -72,12 +71,6 @@
     <dependency>
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.impl</artifactId>
-      <version>${project.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.daanse</groupId>
-      <artifactId>org.eclipse.daanse.sql.jdbc.metadata</artifactId>
       <version>${project.version}</version>
       <scope>test</scope>
     </dependency>

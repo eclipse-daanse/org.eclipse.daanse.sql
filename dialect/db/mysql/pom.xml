@@ -24,13 +24,13 @@
   <name>Eclipse Daanse JDBC DB Dialect MySQL</name>
   <description>MySQL database dialect implementation for Daanse JDBC. Provides
     MySQL-specific SQL generation, query optimization, and database feature
-    handling including MySQL data types, functions, and syntax variations.</description>
+    handling including MySQL data types, functions, and syntax variations. Holds as well the metadata
+    provider that reads the catalog of the database.</description>
   <dependencies>
     <dependency>
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.api</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -50,19 +50,12 @@
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.record</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
     </dependency>
     <!-- Round-trip test (Testcontainer-backed). JUnit + assertj come from
     parent. -->
     <dependency>
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.jdbc.impl</artifactId>
-      <version>${project.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.daanse</groupId>
-      <artifactId>org.eclipse.daanse.sql.jdbc.metadata</artifactId>
       <version>${project.version}</version>
       <scope>test</scope>
     </dependency>

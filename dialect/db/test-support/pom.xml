@@ -23,7 +23,8 @@
   <artifactId>org.eclipse.daanse.sql.dialect.db.test-support</artifactId>
   <name>Daanse JDBC DB Dialect Test Support</name>
   <description>Test scaffolding shared across per-engine dialect tests
-    (table/schema/UpsertSpec factories). Consumers add this jar at
+    (table/schema/UpsertSpec factories) and the contracts the metadata
+    providers of the database modules are tested against. Consumers add this jar at
     test scope. Pure helpers, no production code paths exercise it.</description>
 
   <dependencies>
@@ -43,8 +44,18 @@
       <version>${project.version}</version>
     </dependency>
     <dependency>
+      <groupId>org.eclipse.daanse</groupId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.impl</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
       <groupId>org.assertj</groupId>
       <artifactId>assertj-core</artifactId>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-api</artifactId>
       <scope>compile</scope>
     </dependency>
   </dependencies>

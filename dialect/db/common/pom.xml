@@ -25,7 +25,8 @@
   <description>Common functionality and base classes for database dialect
     implementations. Provides shared utilities, base dialect classes, and common
     SQL generation patterns used across different database-specific dialect
-    implementations.</description>
+    implementations. Holds as well what the
+    metadata providers of the database modules share.</description>
 
 
   <dependencies>
@@ -37,6 +38,16 @@
       <groupId>org.eclipse.daanse</groupId>
       <artifactId>org.eclipse.daanse.sql.dialect.api</artifactId>
       <version>${revision}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.daanse</groupId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.api</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.daanse</groupId>
+      <artifactId>org.eclipse.daanse.sql.jdbc.record</artifactId>
+      <version>${project.version}</version>
     </dependency>
   </dependencies>
 </project>
