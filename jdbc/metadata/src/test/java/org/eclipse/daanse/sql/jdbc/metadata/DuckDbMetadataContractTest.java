@@ -16,6 +16,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
@@ -114,5 +115,10 @@ class DuckDbMetadataContractTest extends MetadataProviderContract {
         assertThat(DuckDbMetadataProvider.splitList("['\"NAME\"', lower_col, 'it''s']"))
                 .containsExactly("\"NAME\"", "lower_col", "it's");
         assertThat(DuckDbMetadataProvider.splitList("[]")).isEmpty();
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("information_schema", "pg_catalog");
     }
 }

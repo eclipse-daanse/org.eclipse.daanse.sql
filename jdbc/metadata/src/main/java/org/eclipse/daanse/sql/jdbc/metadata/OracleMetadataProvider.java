@@ -215,6 +215,20 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
     /**
+     * The users Oracle created for itself and its components, {@code ORACLE_MAINTAINED} in
+     * {@code ALL_USERS}, which every user may read. The column came with 12c; before, Oracle tells its
+     * own users from others nowhere, and only {@code SYS} and {@code SYSTEM} are in every database.
+     * {@code PUBLIC} is no user and so no schema here.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        if (connection.getMetaData().getDatabaseMajorVersion() < 12) {
+            return Set.of("SYS", "SYSTEM");
+        }
+        return SystemSchemas.read(connection, "SELECT USERNAME FROM ALL_USERS WHERE ORACLE_MAINTAINED = 'Y'");
+    }
+
+    /**
      * Every user: Oracle keeps a schema for each, and {@code ALL_USERS} names every user to every
      * user.
      */

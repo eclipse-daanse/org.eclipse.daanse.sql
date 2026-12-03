@@ -144,6 +144,19 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 : scope;
     }
 
+    /**
+     * The databases the server keeps for itself, of those the connection sees: its dictionary
+     * {@code mysql}, {@code information_schema}, {@code performance_schema} and {@code sys}. MySQL
+     * and MariaDB mark them nowhere; they are the ones their documentation names.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return SystemSchemas.read(connection, """
+                SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
+                WHERE SCHEMA_NAME IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+                """);
+    }
+
     @Override
     public String scopeRequirement() {
         return MySqlGrants.onEveryObject(CATALOG_PRIVILEGES);

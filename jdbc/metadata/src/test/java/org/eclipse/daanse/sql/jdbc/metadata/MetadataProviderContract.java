@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
@@ -636,6 +637,30 @@ abstract class MetadataProviderContract {
         privileges.ifPresent(rows -> assertThat(rows)
                 .filteredOn(row -> row.objectName().equalsIgnoreCase("f_total")).isNotEmpty()
                 .allSatisfy(row -> assertThat(row.specificName()).isEqualTo(first.reference().specificName())));
+    }
+
+    /**
+     * The schemas the database keeps for itself, as it names them, where it has a fixed set of them;
+     * the database may hold more where it has not.
+     */
+    protected abstract Set<String> systemSchemas();
+
+    /** Whether {@link #systemSchemas()} are all the database keeps for itself, not only some. */
+    protected boolean systemSchemasAreAll() {
+        return true;
+    }
+
+    /** The provider names the schemas the database keeps for itself; those of the objects are none of them. */
+    @Test
+    void theSchemasTheDatabaseKeepsForItself() throws SQLException {
+        Set<String> system = provider.getSystemSchemas(connection);
+
+        if (systemSchemasAreAll()) {
+            assertThat(system).as("the system schemas").containsExactlyInAnyOrderElementsOf(systemSchemas());
+        } else {
+            assertThat(system).as("the system schemas").containsAll(systemSchemas());
+        }
+        assertThat(system).noneMatch(name -> name.equalsIgnoreCase(sales()) || name.equalsIgnoreCase(stock()));
     }
 
     /** The connection the provider reads through. */

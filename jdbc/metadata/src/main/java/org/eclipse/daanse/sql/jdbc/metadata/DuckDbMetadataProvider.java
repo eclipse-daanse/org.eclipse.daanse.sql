@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -82,6 +83,19 @@ public class DuckDbMetadataProvider implements MetadataProvider {
     @Override
     public MetadataScope scope() {
         return scope;
+    }
+
+    /**
+     * The schemas of the databases DuckDB attaches for itself ({@code system}, {@code temp}), but a
+     * name a database of the user has too: {@code main} is one of each, and the user's.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return SystemSchemas.read(connection, """
+                SELECT s.schema_name FROM duckdb_schemas() s
+                JOIN duckdb_databases() d ON d.database_name = s.database_name
+                GROUP BY s.schema_name HAVING bool_and(d.internal)
+                """);
     }
 
     private static final String CONSTRAINTS = """

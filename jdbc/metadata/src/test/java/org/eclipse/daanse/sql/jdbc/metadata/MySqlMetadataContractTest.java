@@ -14,6 +14,7 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -88,5 +89,10 @@ class MySqlMetadataContractTest extends MetadataProviderContract {
     @Override
     protected boolean sequences() {
         return false;
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("information_schema", "mysql", "performance_schema", "sys");
     }
 }

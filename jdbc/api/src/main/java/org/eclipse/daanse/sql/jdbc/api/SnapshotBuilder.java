@@ -98,6 +98,46 @@ public interface SnapshotBuilder {
     }
 
     /**
+     * As {@link #createMetaInfo(Connection, MetadataProvider, boolean)}, reading only the schemas
+     * {@code schemas} accepts. A schema it rejects is not read: the database is not asked for its
+     * tables, columns, keys, indexes, constraints, triggers, routines, sequences or the grants on them,
+     * and the snapshot holds none of them, nor the schema in
+     * {@link org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo#schemas()}. What belongs to no schema,
+     * the users and roles and their memberships, is read as before, and so is a table without a schema.
+     * <p>
+     * The default implementation reads every schema, as
+     * {@link #createMetaInfo(Connection, MetadataProvider, boolean)} does.
+     *
+     * @param connection       caller-managed connection (not closed by this method)
+     * @param metadataProvider dialect-specific provider, in the scope to read in
+     * @param strict           whether to fail instead of reading in another scope
+     * @param schemas          the schemas to read
+     * @return MetaInfo snapshot
+     * @throws MetadataScopeException where {@code strict} and the connection may not read in the
+     *                                scope of {@code metadataProvider}
+     * @throws SQLException           on database access error
+     */
+    default MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict,
+            SchemaFilter schemas) throws SQLException {
+        return createMetaInfo(connection, metadataProvider, strict);
+    }
+
+    /**
+     * As {@link #createMetaInfo(Connection)}, through the JDBC metadata alone, reading only the schemas
+     * {@code schemas} accepts, as {@link #createMetaInfo(Connection, MetadataProvider, boolean, SchemaFilter)}
+     * describes. Without a provider no schema counts as one the database keeps for itself. The default
+     * implementation reads every schema, as {@link #createMetaInfo(Connection)} does.
+     *
+     * @param connection caller-managed connection (not closed by this method)
+     * @param schemas    the schemas to read
+     * @return MetaInfo snapshot
+     * @throws SQLException on database access error
+     */
+    default MetaInfo createMetaInfo(Connection connection, SchemaFilter schemas) throws SQLException {
+        return createMetaInfo(connection);
+    }
+
+    /**
      * As {@link #createMetaInfo(Connection, MetadataProvider, boolean)}, on a connection borrowed
      * from {@code dataSource} and released at once.
      *

@@ -31,9 +31,11 @@ import java.util.TreeSet;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScopeException;
+import org.eclipse.daanse.sql.jdbc.api.SchemaFilter;
 import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
+import org.eclipse.daanse.sql.jdbc.impl.SchemaCalls;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.model.schema.Named;
@@ -238,6 +240,65 @@ abstract class MetadataScopeContract {
         for (String forbidden : catalogOfTheAdministrator()) {
             assertThat(userStatements).noneMatch(sql -> sql.toUpperCase(Locale.ROOT).contains(forbidden));
         }
+    }
+
+    /**
+     * Read with a filter that leaves out {@code hidden}, the administrator's snapshot holds nothing of
+     * it, and no call names it; it holds all of the other schemas a snapshot of everything holds. The
+     * users, roles and memberships belong to no schema and are read as before.
+     */
+    @Test
+    void aSchemaLeftOutIsNotRead() throws SQLException {
+        SchemaCalls calls = new SchemaCalls();
+        MetaInfo whole;
+        MetaInfo some;
+        try (Connection admin = admin()) {
+            whole = metaInfo(admin, MetadataScope.DATABASE, false);
+            some = new DatabaseServiceImpl().createMetaInfo(calls.connection(admin),
+                    calls.provider(provider(MetadataScope.DATABASE)), false,
+                    SchemaFilter.byName(name -> !"hidden".equalsIgnoreCase(name)));
+        }
+
+        assertThat(inventory(whole, "hidden")).isNotEmpty();
+        assertThat(inventory(some, "hidden")).isEmpty();
+        assertThat(schemas(some.structureInfo())).doesNotContain("hidden");
+        for (String schema : List.of("shop", "stock")) {
+            assertThat(inventory(some, schema)).as(schema).isEqualTo(inventory(whole, schema));
+        }
+        assertThat(some.structureInfo().principals())
+                .containsExactlyInAnyOrderElementsOf(whole.structureInfo().principals());
+        assertThat(some.structureInfo().roleMemberships())
+                .containsExactlyInAnyOrderElementsOf(whole.structureInfo().roleMemberships());
+        assertThat(calls.calls()).isNotEmpty().noneMatch(SchemaCalls.Call::unbound)
+                .noneMatch(call -> "hidden".equalsIgnoreCase(call.schema())
+                        || "hidden".equalsIgnoreCase(call.catalog()));
+    }
+
+    /**
+     * Read without the schemas the database keeps for itself, the snapshot holds the objects' schemas
+     * as a snapshot of everything does, and no call names a schema of the database.
+     */
+    @Test
+    void theSchemasOfTheDatabaseAreNotRead() throws SQLException {
+        SchemaCalls calls = new SchemaCalls();
+        MetaInfo whole;
+        MetaInfo own;
+        try (Connection admin = admin()) {
+            whole = metaInfo(admin, MetadataScope.DATABASE, false);
+            own = new DatabaseServiceImpl().createMetaInfo(calls.connection(admin),
+                    calls.provider(provider(MetadataScope.DATABASE)), false, (name, system) -> !system);
+        }
+        Set<String> system = whole.structureInfo().systemSchemas();
+
+        assertThat(system).isNotEmpty().noneMatch(name -> SCHEMAS.contains(lower(name)));
+        assertThat(own.structureInfo().systemSchemas()).isEmpty();
+        assertThat(own.structureInfo().tables()).noneMatch(t -> t.table().schema()
+                .map(schema -> system.contains(schema.name())).orElse(false));
+        for (String schema : SCHEMAS) {
+            assertThat(inventory(own, schema)).as(schema).isEqualTo(inventory(whole, schema));
+        }
+        assertThat(calls.calls()).isNotEmpty().noneMatch(call -> call.schema() != null && system.contains(call.schema())
+                || call.catalog() != null && system.contains(call.catalog()));
     }
 
     protected StructureInfo snapshot(Connection connection, MetadataScope scope) throws SQLException {

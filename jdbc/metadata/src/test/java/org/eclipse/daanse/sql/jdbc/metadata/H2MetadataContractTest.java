@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 
@@ -62,5 +63,10 @@ class H2MetadataContractTest extends MetadataProviderContract {
     @Override
     protected String stock() {
         return "STOCK";
+    }
+
+    @Override
+    protected Set<String> systemSchemas() {
+        return Set.of("INFORMATION_SCHEMA");
     }
 }

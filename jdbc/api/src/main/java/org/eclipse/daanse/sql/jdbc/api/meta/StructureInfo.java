@@ -14,6 +14,7 @@
 package org.eclipse.daanse.sql.jdbc.api.meta;
 
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
@@ -146,6 +147,18 @@ public interface StructureInfo {
      */
     default MetadataScope scope() {
         return MetadataScope.DATABASE;
+    }
+
+    /**
+     * The schemas the database keeps for itself, as its metadata provider names them
+     * ({@link org.eclipse.daanse.sql.jdbc.api.MetadataProvider#getSystemSchemas}), without those the
+     * snapshot did not read. Names a schema as {@link #schemas()} does, in a database without schemas
+     * (MySQL, MariaDB) the catalog that stands in for it.
+     *
+     * @return the system schemas; empty where the snapshot was read without a provider that knows them
+     */
+    default Set<String> systemSchemas() {
+        return Set.of();
     }
 
 }

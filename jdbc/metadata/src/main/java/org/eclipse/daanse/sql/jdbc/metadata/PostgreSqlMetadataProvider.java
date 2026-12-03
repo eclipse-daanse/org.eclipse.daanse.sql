@@ -190,6 +190,18 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 + ".oid, 'SELECT, UPDATE, USAGE') ELSE FALSE END)";
     }
 
+    /**
+     * The information schema and the schemas whose name begins with {@code pg_}, which PostgreSQL
+     * reserves for itself: the catalog, the TOAST tables, and the temporary schemas of the sessions.
+     */
+    @Override
+    public Set<String> getSystemSchemas(Connection connection) throws SQLException {
+        return SystemSchemas.read(connection, """
+                SELECT nspname FROM pg_catalog.pg_namespace
+                WHERE left(nspname, 3) = 'pg_' OR nspname = 'information_schema'
+                """);
+    }
+
     @Override
     public Optional<List<SchemaReference>> getAllSchemas(Connection connection, String catalog)
             throws SQLException {

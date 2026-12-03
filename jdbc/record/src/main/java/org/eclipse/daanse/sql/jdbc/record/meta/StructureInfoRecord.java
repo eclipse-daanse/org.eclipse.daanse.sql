@@ -14,6 +14,7 @@
 package org.eclipse.daanse.sql.jdbc.record.meta;
 
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
@@ -64,7 +65,25 @@ public record StructureInfoRecord(
         List<DatabasePrincipal> principals,
         List<Synonym> synonyms,
         MetadataScope requestedScope,
-        MetadataScope scope) implements StructureInfo {
+        MetadataScope scope,
+        Set<String> systemSchemas) implements StructureInfo {
+
+    /** Compatibility constructor without the system schemas: none is one. */
+    public StructureInfoRecord(List<CatalogReference> catalogs, List<SchemaReference> schemas,
+            List<TableDefinition> tables, List<ColumnDefinition> columns, List<ImportedKey> importedKeys,
+            List<PrimaryKey> primaryKeys, List<Trigger> triggers, List<Sequence> sequences,
+            List<CheckConstraint> checkConstraints, List<UniqueConstraint> uniqueConstraints,
+            List<UserDefinedType> userDefinedTypes, List<ViewDefinition> viewDefinitions,
+            List<Procedure> procedures, List<Function> functions, List<MaterializedView> materializedViews,
+            List<Partition> partitions, List<TablePrivilege> tablePrivileges,
+            List<ColumnPrivilege> columnPrivileges, List<ObjectPrivilege> objectPrivileges,
+            List<RoleMembership> roleMemberships, List<DatabasePrincipal> principals, List<Synonym> synonyms,
+            MetadataScope requestedScope, MetadataScope scope) {
+        this(catalogs, schemas, tables, columns, importedKeys, primaryKeys, triggers, sequences, checkConstraints,
+                uniqueConstraints, userDefinedTypes, viewDefinitions, procedures, functions, materializedViews,
+                partitions, tablePrivileges, columnPrivileges, objectPrivileges, roleMemberships, principals,
+                synonyms, requestedScope, scope, Set.of());
+    }
 
     /** Compatibility constructor without the scopes: asked for and read in {@link MetadataScope#DATABASE}. */
     public StructureInfoRecord(List<CatalogReference> catalogs, List<SchemaReference> schemas,
