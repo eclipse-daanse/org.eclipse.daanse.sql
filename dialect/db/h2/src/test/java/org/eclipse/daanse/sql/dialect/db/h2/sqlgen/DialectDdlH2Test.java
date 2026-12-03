@@ -148,7 +148,7 @@ class DialectDdlH2Test {
                 ps.executeUpdate();
             }
             try (PreparedStatement ps = replay.prepareStatement(selectDml);
-                 ResultSet rs = ps.executeQuery()) {
+                    ResultSet rs = ps.executeQuery()) {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getInt(1)).isEqualTo(42);
                 assertThat(rs.getString(2)).isEqualTo("Alice");
