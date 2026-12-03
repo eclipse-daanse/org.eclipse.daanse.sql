@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -325,11 +326,19 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
 
+    /**
+     * The triggers on the tables and views of {@code schema}, whoever owns them: a trigger belongs to
+     * the schema of its table, so that it is read once, with its table, and goes with it where a
+     * reading leaves the schema out. The triggers on a schema or on the database (DDL and system
+     * events) have no table and are not read.
+     */
     @Override
     public List<Trigger> getAllTriggers(Connection connection, String catalog, String schema) throws SQLException {
         String sql = dictionary("""
-                SELECT TRIGGER_NAME, TABLE_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, WHEN_CLAUSE, TRIGGER_BODY
-                FROM {TRIGGERS} WHERE OWNER = ? ORDER BY TABLE_NAME, TRIGGER_NAME
+                SELECT TRIGGER_NAME, TABLE_OWNER, TABLE_NAME, COLUMN_NAME, TRIGGER_TYPE, TRIGGERING_EVENT,
+                        WHEN_CLAUSE, TRIGGER_BODY
+                FROM {TRIGGERS} WHERE TABLE_OWNER = ? AND BASE_OBJECT_TYPE IN ('TABLE', 'VIEW')
+                ORDER BY TABLE_NAME, TRIGGER_NAME
                 """);
         String schemaName = resolveSchema(schema, connection);
         List<Trigger> triggers = new ArrayList<>();
@@ -338,21 +347,26 @@ public class OracleMetadataProvider implements MetadataProvider {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    triggers.add(readTrigger(rs, schemaName, unread));
+                    readTrigger(rs, unread).ifPresent(triggers::add);
                 }
             }
         }
         unread.report(schemaName);
+        if (LOGGER.isDebugEnabled()) {
+            logTriggersWithoutTable(connection, schemaName);
+        }
         return List.copyOf(triggers);
     }
 
-
+    /** As {@link #getAllTriggers}, the triggers on one table or view. */
     @Override
     public List<Trigger> getTriggers(Connection connection, String catalog, String schema, String tableName)
             throws SQLException {
         String sql = dictionary("""
-                SELECT TRIGGER_NAME, TABLE_NAME, TRIGGER_TYPE, TRIGGERING_EVENT, WHEN_CLAUSE, TRIGGER_BODY
-                FROM {TRIGGERS} WHERE OWNER = ? AND TABLE_NAME = ?
+                SELECT TRIGGER_NAME, TABLE_OWNER, TABLE_NAME, COLUMN_NAME, TRIGGER_TYPE, TRIGGERING_EVENT,
+                        WHEN_CLAUSE, TRIGGER_BODY
+                FROM {TRIGGERS}
+                WHERE TABLE_OWNER = ? AND TABLE_NAME = ? AND BASE_OBJECT_TYPE IN ('TABLE', 'VIEW')
                 ORDER BY TRIGGER_NAME
                 """);
         String schemaName = resolveSchema(schema, connection);
@@ -363,12 +377,31 @@ public class OracleMetadataProvider implements MetadataProvider {
             ps.setString(2, tableName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    triggers.add(readTrigger(rs, schemaName, unread));
+                    readTrigger(rs, unread).ifPresent(triggers::add);
                 }
             }
         }
         unread.report(schemaName);
         return List.copyOf(triggers);
+    }
+
+    /** How many triggers {@code schema} owns on itself or on the database, which the snapshot does not hold. */
+    private void logTriggersWithoutTable(Connection connection, String schema) {
+        String sql = dictionary("""
+                SELECT COUNT(*) FROM {TRIGGERS} WHERE OWNER = ? AND BASE_OBJECT_TYPE NOT IN ('TABLE', 'VIEW')
+                """);
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, schema);
+            try (ResultSet rs = ps.executeQuery()) {
+                int count = rs.next() ? rs.getInt(1) : 0;
+                if (count > 0) {
+                    LOGGER.debug("triggers: {} in schema {} on the schema or the database, not read", count, schema);
+                }
+            }
+        } catch (SQLException e) {
+            LOGGER.debug("triggers: those on the schema or the database in schema {} not counted: {}", schema,
+                    e.getMessage());
+        }
     }
 
 
@@ -1190,12 +1223,30 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
 
-    private Trigger readTrigger(ResultSet rs, String schemaName, PassedOver.PerObject unread) throws SQLException {
+    /**
+     * The trigger of the row, in the schema of its table; none where the snapshot has no place for
+     * it: a trigger on a nested table column of a view, or one that fires on no INSERT, UPDATE or
+     * DELETE.
+     */
+    private Optional<Trigger> readTrigger(ResultSet rs, PassedOver.PerObject unread) throws SQLException {
         String triggerName = rs.getString("TRIGGER_NAME");
+        String tableOwner = rs.getString("TABLE_OWNER");
         String tableName = rs.getString("TABLE_NAME");
+        String columnName = rs.getString("COLUMN_NAME");
         String triggerType = rs.getString("TRIGGER_TYPE");
         String triggeringEvent = rs.getString("TRIGGERING_EVENT");
         String whenClause = rs.getString("WHEN_CLAUSE");
+        if (columnName != null) {
+            PassedOver.leftOut(LOGGER, "triggers", tableOwner, tableName, triggerName,
+                    "it fires on a nested table column, which the snapshot has no place for", columnName);
+            return Optional.empty();
+        }
+        List<TriggerEvent> events = mapOracleTriggerEvents(triggeringEvent);
+        if (events.isEmpty()) {
+            PassedOver.leftOut(LOGGER, "triggers", tableOwner, tableName, triggerName,
+                    "it fires on no INSERT, UPDATE or DELETE", triggeringEvent);
+            return Optional.empty();
+        }
 
         // TRIGGER_BODY is LONG type, wrap in try-catch
         String triggerBody;
@@ -1206,16 +1257,15 @@ public class OracleMetadataProvider implements MetadataProvider {
             triggerBody = null;
         }
 
-        Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
+        Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), tableOwner));
         TableReference tableRef = new TableReference(oSchema, tableName);
 
         TriggerTiming timing = mapOracleTriggerTiming(triggerType);
-        List<TriggerEvent> events = mapOracleTriggerEvents(triggeringEvent);
         String orientation = parseOracleOrientation(triggerType);
 
-        return new TriggerRecord(new TriggerReference(tableRef, triggerName), timing, events,
+        return Optional.of(new TriggerRecord(new TriggerReference(tableRef, triggerName), timing, events,
                 Optional.ofNullable(whenClause).map(String::strip).filter(w -> !w.isEmpty()),
-                Optional.ofNullable(triggerBody), Optional.empty(), Optional.ofNullable(orientation));
+                Optional.ofNullable(triggerBody), Optional.empty(), Optional.ofNullable(orientation)));
     }
 
 
@@ -1439,44 +1489,60 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
 
-    private static TriggerTiming mapOracleTriggerTiming(String triggerType) {
+    /**
+     * The timing of {@code TRIGGER_TYPE}: {@code BEFORE EACH ROW}, {@code AFTER STATEMENT}, {@code INSTEAD OF} or
+     * {@code COMPOUND}, Oracle's compound trigger, whose orientation {@link #parseOracleOrientation} leaves empty.
+     */
+    static TriggerTiming mapOracleTriggerTiming(String triggerType) {
         if (triggerType == null) {
             return TriggerTiming.AFTER;
         }
-        String upper = triggerType.toUpperCase();
+        String upper = triggerType.strip().toUpperCase(Locale.ROOT);
         if (upper.startsWith("BEFORE")) {
             return TriggerTiming.BEFORE;
         } else if (upper.startsWith("INSTEAD OF")) {
             return TriggerTiming.INSTEAD_OF;
+        } else if (upper.equals("COMPOUND")) {
+            return TriggerTiming.COMPOUND;
         } else {
             return TriggerTiming.AFTER;
         }
     }
 
 
-    private static List<TriggerEvent> mapOracleTriggerEvents(String triggeringEvent) {
+    /**
+     * The DML events of {@code TRIGGERING_EVENT}: {@code INSERT OR UPDATE OR DELETE} gives all three.
+     * Empty where it names none, as for the DDL and system events of a trigger on a schema or the
+     * database.
+     */
+    static List<TriggerEvent> mapOracleTriggerEvents(String triggeringEvent) {
         if (triggeringEvent == null) {
-            return List.of(TriggerEvent.INSERT);
+            return List.of();
         }
-        // 'INSERT OR UPDATE OR DELETE' -> [INSERT, UPDATE, DELETE]
         List<TriggerEvent> events = new ArrayList<>();
-        for (String word : triggeringEvent.trim().toUpperCase().split("\\s+OR\\s+")) {
+        for (String word : triggeringEvent.trim().toUpperCase(Locale.ROOT).split("\\s+OR\\s+")) {
             switch (word.trim()) {
             case "INSERT" -> events.add(TriggerEvent.INSERT);
             case "UPDATE" -> events.add(TriggerEvent.UPDATE);
             case "DELETE" -> events.add(TriggerEvent.DELETE);
-            default -> LOGGER.debug("Ignoring unsupported Oracle trigger event {}", word);
+            default -> {
+                // a DDL or system event, which no trigger of the snapshot fires on
+            }
             }
         }
-        return events.isEmpty() ? List.of(TriggerEvent.INSERT) : List.copyOf(events);
+        return List.copyOf(events);
     }
 
 
-    private static String parseOracleOrientation(String triggerType) {
+    /**
+     * {@code ROW} or {@code STATEMENT} of {@code TRIGGER_TYPE}; {@code null} for {@code INSTEAD OF} and for
+     * {@code COMPOUND}, whose body may hold a section for each.
+     */
+    static String parseOracleOrientation(String triggerType) {
         if (triggerType == null) {
             return null;
         }
-        String upper = triggerType.toUpperCase();
+        String upper = triggerType.toUpperCase(Locale.ROOT);
         if (upper.contains("EACH ROW")) {
             return "ROW";
         } else if (upper.contains("STATEMENT")) {

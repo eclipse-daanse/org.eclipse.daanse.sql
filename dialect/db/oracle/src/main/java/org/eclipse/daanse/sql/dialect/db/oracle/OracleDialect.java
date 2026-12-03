@@ -659,10 +659,44 @@ public class OracleDialect extends AbstractJdbcDialect {
             org.eclipse.daanse.sql.model.schema.TableReference table,
             org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition,
             String procedureName) {
+        if (timing == TriggerTiming.COMPOUND) {
+            throw new UnsupportedOperationException("The body of the compound trigger " + triggerName
+                    + " holds its timing points, which no procedure can: it is written with its body");
+        }
         String qualified = schemaName != null && !schemaName.isBlank()
                 ? quoteIdentifier(schemaName, procedureName).toString()
                 : quoteIdentifier(procedureName).toString();
         return createTrigger(triggerName, timing, event, table, scope, whenCondition, "BEGIN " + qualified + "; END;");
+    }
+
+    /**
+     * {@code CREATE [OR REPLACE] TRIGGER name FOR event [OR event …] ON table [WHEN (condition)] body}, the body as
+     * Oracle keeps it in {@code TRIGGER_BODY}, from {@code COMPOUND TRIGGER} to its {@code END}. A label after that
+     * {@code END} has to be the trigger's name, or the trigger does not compile (PLS-00113). A {@code REFERENCING}
+     * clause is not written: a body that renames {@code :NEW} or {@code :OLD} does not compile without it.
+     */
+    @Override
+    public String createCompoundTrigger(String triggerName, List<TriggerEvent> events, TableReference table,
+            String whenCondition, String body, boolean orReplace) {
+        if (body == null || body.isBlank()) {
+            throw new IllegalArgumentException("body must not be blank for CREATE TRIGGER");
+        }
+        if (events == null || events.isEmpty()) {
+            throw new IllegalArgumentException("a compound trigger fires on at least one event");
+        }
+        StringBuilder sb = new StringBuilder("CREATE ");
+        if (orReplace && supportsCreateOrReplaceTrigger()) {
+            sb.append("OR REPLACE ");
+        }
+        sb.append("TRIGGER ").append(triggerName(triggerName, table));
+        sb.append(" FOR ")
+                .append(events.stream().distinct().map(TriggerEvent::name).collect(Collectors.joining(" OR ")));
+        sb.append(" ON ").append(qualified(table));
+        if (whenCondition != null && !whenCondition.isBlank()) {
+            sb.append(" WHEN (").append(whenCondition).append(')');
+        }
+        sb.append(' ').append(body);
+        return sb.toString();
     }
 
     /** Oracle: {@code DROP PROCEDURE schema.procedureName}. */

@@ -45,6 +45,17 @@ final class PassedOver {
     }
 
     /**
+     * {@code object} on {@code table} of {@code schema} is not in the snapshot, since {@code why};
+     * {@code detail} is what the database says of it.
+     */
+    static void leftOut(Logger logger, String step, String schema, String table, String object, String why,
+            Object detail) {
+        if (logger.isWarnEnabled()) {
+            logger.warn("{}: {} on {} in schema {} left out, {}: {}", step, object, table, schema, why, detail);
+        }
+    }
+
+    /**
      * Whether {@code e} says a table is not there ({@code 42S02}): a table of the dictionary that an
      * older server does not have, together with what it would hold.
      */
