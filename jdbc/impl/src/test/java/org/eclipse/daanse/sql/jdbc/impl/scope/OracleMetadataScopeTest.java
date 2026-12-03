@@ -10,19 +10,27 @@
 package org.eclipse.daanse.sql.jdbc.impl.scope;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.JDBCType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
+import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
+import org.eclipse.daanse.sql.jdbc.api.meta.TypeInfo;
+import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.eclipse.daanse.sql.jdbc.metadata.OracleMetadataProvider;
+import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
+import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.oracle.OracleContainer;
@@ -107,6 +115,67 @@ class OracleMetadataScopeTest extends MetadataScopeContract {
     @Override
     protected List<String> catalogOfTheAdministrator() {
         return List.of("DBA_");
+    }
+
+    /**
+     * The timestamps with time zone and the intervals, which Oracle's driver reports with codes of its
+     * own, which the Oracle provider knows. Read through the driver with them, a timestamp with time
+     * zone, local or not, is {@link JDBCType#TIMESTAMP_WITH_TIMEZONE}, an interval, which has no JDBC
+     * type, {@link JDBCType#OTHER}; so they are in the type catalog. Without a provider the codes are
+     * unknown, and all four are {@link JDBCType#OTHER}. The provider, which reads the columns of a
+     * snapshot, reads them from the dictionary by their name and leaves them {@link JDBCType#OTHER}, the
+     * name as the dictionary spells it; the Oracle dialect writes such a type back as it is named.
+     */
+    @Test
+    void oraclesOwnTypes() throws SQLException {
+        run(List.of("""
+                CREATE TABLE stock.moments (tstz TIMESTAMP(6) WITH TIME ZONE, tsltz TIMESTAMP(6) WITH LOCAL TIME ZONE,
+                    iym INTERVAL YEAR(2) TO MONTH, ids INTERVAL DAY(2) TO SECOND(6))"""));
+        DatabaseService service = new DatabaseServiceImpl();
+        MetadataProvider oracle = provider(MetadataScope.DATABASE);
+        // The codes of the Oracle provider, which reads nothing itself, so that the service reads
+        // through the driver.
+        MetadataProvider codes = new MetadataProvider() {
+            @Override
+            public Optional<JDBCType> jdbcTypeOf(int vendorTypeCode) {
+                return oracle.jdbcTypeOf(vendorTypeCode);
+            }
+        };
+        try (Connection admin = admin()) {
+            assertThat(service.getColumnDefinitions(admin, MetadataProvider.EMPTY, null, "STOCK", "MOMENTS", null))
+                    .as("read through the driver without a provider")
+                    .extracting(c -> c.column().name(), c -> c.columnMetaData().dataType())
+                    .containsExactly(tuple("TSTZ", JDBCType.OTHER), tuple("TSLTZ", JDBCType.OTHER),
+                            tuple("IYM", JDBCType.OTHER), tuple("IDS", JDBCType.OTHER));
+
+            assertThat(service.getColumnDefinitions(admin, codes, null, "STOCK", "MOMENTS", null))
+                    .as("read through the driver")
+                    .extracting(c -> c.column().name(), c -> c.columnMetaData().dataType(),
+                            c -> c.columnMetaData().typeName())
+                    .containsExactly(tuple("TSTZ", JDBCType.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP(6) WITH TIME ZONE"),
+                            tuple("TSLTZ", JDBCType.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP(6) WITH LOCAL TIME ZONE"),
+                            tuple("IYM", JDBCType.OTHER, "INTERVAL YEAR(2) TO MONTH"),
+                            tuple("IDS", JDBCType.OTHER, "INTERVAL DAY(2) TO SECOND(6)"));
+
+            List<ColumnDefinition> byTheProvider = service.getColumnDefinitions(admin, oracle, null, "STOCK",
+                    "MOMENTS", null);
+            assertThat(byTheProvider).as("read by the provider")
+                    .filteredOn(c -> c.column().table().map(TableReference::name).filter("MOMENTS"::equals).isPresent())
+                    .extracting(c -> c.column().name(), c -> c.columnMetaData().dataType(),
+                            c -> c.columnMetaData().typeName())
+                    .containsExactly(tuple("TSTZ", JDBCType.OTHER, "TIMESTAMP(6) WITH TIME ZONE"),
+                            tuple("TSLTZ", JDBCType.OTHER, "TIMESTAMP(6) WITH LOCAL TIME ZONE"),
+                            tuple("IYM", JDBCType.OTHER, "INTERVAL YEAR(2) TO MONTH"),
+                            tuple("IDS", JDBCType.OTHER, "INTERVAL DAY(2) TO SECOND(6)"));
+
+            assertThat(service.getTypeInfo(admin, codes)).as("the type catalog")
+                    .extracting(TypeInfo::typeName, TypeInfo::dataType)
+                    .contains(tuple("TIMESTAMP WITH TIME ZONE", JDBCType.TIMESTAMP_WITH_TIMEZONE),
+                            tuple("TIMESTAMP WITH LOCAL TIME ZONE", JDBCType.TIMESTAMP_WITH_TIMEZONE),
+                            tuple("INTERVALYM", JDBCType.OTHER), tuple("INTERVALDS", JDBCType.OTHER));
+        } finally {
+            run(List.of("DROP TABLE stock.moments"));
+        }
     }
 
     /**

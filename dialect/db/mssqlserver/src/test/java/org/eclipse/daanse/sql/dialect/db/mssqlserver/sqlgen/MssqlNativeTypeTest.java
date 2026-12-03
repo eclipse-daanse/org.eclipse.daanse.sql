@@ -54,6 +54,18 @@ class MssqlNativeTypeTest {
         assertThat(dialect.nativeType(meta(JDBCType.VARCHAR, OptionalInt.of(9000)))).isEqualTo("VARCHAR(MAX)");
     }
 
+    /** SQL Server's DATETIME keeps no offset; a timestamp with time zone is a DATETIMEOFFSET. */
+    @Test
+    void aTimestampWithTimeZoneIsADatetimeoffset() {
+        ColumnMetaData seven = new ColumnMetaDataRecord(JDBCType.TIMESTAMP_WITH_TIMEZONE, "datetimeoffset",
+                OptionalInt.of(34), OptionalInt.of(7), OptionalInt.empty(), ColumnMetaData.Nullability.NULLABLE,
+                OptionalInt.empty(), Optional.empty(), Optional.empty(), ColumnMetaData.AutoIncrement.UNKNOWN,
+                ColumnMetaData.GeneratedColumn.UNKNOWN);
+        assertThat(dialect.nativeType(seven)).isEqualTo("DATETIMEOFFSET(7)");
+        assertThat(dialect.nativeType(meta(JDBCType.TIMESTAMP_WITH_TIMEZONE, OptionalInt.empty())))
+                .isEqualTo("DATETIMEOFFSET");
+    }
+
     @Test
     void otherTypesStayAsTheGeneratorWritesThem() {
         assertThat(dialect.nativeType(meta(JDBCType.VARCHAR, OptionalInt.of(40)))).isEqualTo("VARCHAR(40)");

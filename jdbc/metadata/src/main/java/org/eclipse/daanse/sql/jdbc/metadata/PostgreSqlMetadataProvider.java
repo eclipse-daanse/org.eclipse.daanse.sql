@@ -82,6 +82,8 @@ import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UserDefinedTypeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The PostgreSql system-catalog reader — the {@link MetadataProvider} overrides extracted 1:1
@@ -104,6 +106,8 @@ import org.eclipse.daanse.sql.jdbc.record.schema.ViewDefinitionRecord;
  * on it, and no grant is read.
  */
 public class PostgreSqlMetadataProvider implements MetadataProvider {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PostgreSqlMetadataProvider.class);
 
     /**
      * A condition of the scope in a query: {@code {VISIBLE_RELATION c n}} names the aliases of
@@ -232,7 +236,8 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
         }
         Set<String> visible = visibleRelations(connection, schemaPattern);
         return Optional.of(DriverMetadata
-                .columns(connection, catalog, schemaPattern, tableNamePattern, columnNamePattern, (s, t, c) -> null)
+                .columns(connection, this, catalog, schemaPattern, tableNamePattern, columnNamePattern,
+                        (s, t, c) -> null)
                 .stream().filter(column -> column.column().table().map(t -> visible.contains(key(t))).orElse(false))
                 .toList());
     }
@@ -430,6 +435,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
             // pg_partitioned_table exists from PostgreSQL 10; older servers return no rows
             // but should not error. Catch defensively for ancient or non-PostgreSQL
             // impostors.
+            PassedOver.warn(LOGGER, "partitions", schemaName, "the partitions of its tables", e);
             return List.of();
         }
         return List.copyOf(partitions);
@@ -848,8 +854,9 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            // prokind = 'p' requires PostgreSQL 11+
+            // prokind = 'p' requires PostgreSQL 11+, which brought the procedures: an older server has none
             if (e.getMessage() != null && e.getMessage().contains("prokind")) {
+                LOGGER.debug("procedures: none before PostgreSQL 11 ({})", e.getMessage());
                 return List.of();
             }
             throw e;
@@ -908,6 +915,7 @@ public class PostgreSqlMetadataProvider implements MetadataProvider {
         } catch (SQLException e) {
             // prokind = 'f' requires PostgreSQL 11+
             if (e.getMessage() != null && e.getMessage().contains("prokind")) {
+                PassedOver.warn(LOGGER, "functions", schemaName, "its functions, read only from PostgreSQL 11 on", e);
                 return List.of();
             }
             throw e;

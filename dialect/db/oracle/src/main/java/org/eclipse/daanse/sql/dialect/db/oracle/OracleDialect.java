@@ -94,6 +94,11 @@ public class OracleDialect extends AbstractJdbcDialect {
      * Oracle counts the length of a {@code VARCHAR2} in bytes unless the column says otherwise, and a character of
      * a text in UTF-8 takes up to four: a Thai text of 400 characters needs 536 bytes and more ({@code ORA-12899
      * value too large for column}).
+     *
+     * <p>
+     * A timestamp with time zone keeps Oracle's own spelling where it has one, as Oracle's driver reports it for
+     * {@code TIMESTAMP WITH TIME ZONE} and for {@code TIMESTAMP WITH LOCAL TIME ZONE} alike; any other is
+     * {@code TIMESTAMP WITH TIME ZONE}, with its fractional seconds where they are given.
      */
     @Override
     public String nativeType(ColumnMetaData meta) {
@@ -107,8 +112,23 @@ public class OracleDialect extends AbstractJdbcDialect {
             yield length > MAX_VARCHAR2 ? "CLOB" : "VARCHAR2(" + length + " CHAR)";
         }
         case CHAR, NCHAR -> "CHAR(" + meta.columnSize().orElse(1) + " CHAR)";
+        case TIMESTAMP_WITH_TIMEZONE -> timestampWithTimeZone(meta);
         default -> super.nativeType(meta);
         };
+    }
+
+    private static final Pattern TIMESTAMP_WITH_TIME_ZONE = Pattern
+            .compile("TIMESTAMP\\s*(\\(\\s*\\d\\s*\\))?\\s+WITH\\s+(LOCAL\\s+)?TIME\\s+ZONE", Pattern.CASE_INSENSITIVE);
+
+    private static String timestampWithTimeZone(ColumnMetaData meta) {
+        String name = meta.typeName() == null ? "" : meta.typeName().strip();
+        if (TIMESTAMP_WITH_TIME_ZONE.matcher(name).matches()) {
+            return name;
+        }
+        java.util.OptionalInt fraction = meta.decimalDigits();
+        return fraction.isPresent() && fraction.getAsInt() >= 0 && fraction.getAsInt() <= 9
+                ? "TIMESTAMP(" + fraction.getAsInt() + ") WITH TIME ZONE"
+                : "TIMESTAMP WITH TIME ZONE";
     }
 
     /** Oracle's longest {@code RAW} under the standard string size. */

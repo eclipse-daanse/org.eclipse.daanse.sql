@@ -61,6 +61,29 @@ class OracleDialectTest {
         assertEquals("CHAR(3 CHAR)", dialect.nativeType(text(java.sql.JDBCType.CHAR, 3)));
     }
 
+    /**
+     * A timestamp with time zone keeps Oracle's spelling, with or without LOCAL, which JDBC does not tell apart; any
+     * other spelling is Oracle's TIMESTAMP WITH TIME ZONE.
+     */
+    @Test
+    void aTimestampWithTimeZoneKeepsItsZone() {
+        assertEquals("TIMESTAMP(6) WITH TIME ZONE", dialect.nativeType(zoned("TIMESTAMP(6) WITH TIME ZONE", 6)));
+        assertEquals("TIMESTAMP(3) WITH LOCAL TIME ZONE",
+                dialect.nativeType(zoned("TIMESTAMP(3) WITH LOCAL TIME ZONE", 3)));
+        assertEquals("TIMESTAMP(7) WITH TIME ZONE", dialect.nativeType(zoned("datetimeoffset", 7)));
+        assertEquals("TIMESTAMP WITH TIME ZONE", dialect.nativeType(zoned("TIMESTAMP WITH TIMEZONE", -1)));
+    }
+
+    private static org.eclipse.daanse.sql.model.schema.ColumnMetaData zoned(String typeName, int fraction) {
+        org.eclipse.daanse.sql.model.schema.ColumnMetaData meta = org.mockito.Mockito
+                .mock(org.eclipse.daanse.sql.model.schema.ColumnMetaData.class);
+        when(meta.dataType()).thenReturn(java.sql.JDBCType.TIMESTAMP_WITH_TIMEZONE);
+        when(meta.typeName()).thenReturn(typeName);
+        when(meta.decimalDigits())
+                .thenReturn(fraction < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(fraction));
+        return meta;
+    }
+
     private static org.eclipse.daanse.sql.model.schema.ColumnMetaData text(java.sql.JDBCType type, int size) {
         org.eclipse.daanse.sql.model.schema.ColumnMetaData meta = org.mockito.Mockito
                 .mock(org.eclipse.daanse.sql.model.schema.ColumnMetaData.class);

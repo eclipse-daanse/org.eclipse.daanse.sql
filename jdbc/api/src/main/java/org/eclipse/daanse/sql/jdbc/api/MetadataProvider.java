@@ -14,6 +14,7 @@
 package org.eclipse.daanse.sql.jdbc.api;
 
 import java.sql.Connection;
+import java.sql.JDBCType;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
@@ -112,6 +113,23 @@ public interface MetadataProvider {
      */
     default String scopeRequirement() {
         return "none";
+    }
+
+    /**
+     * The JDBC type of {@code vendorTypeCode}, a type code that the driver of this provider's database
+     * reports in its metadata beyond those of {@link java.sql.Types}, as the {@code DATA_TYPE} of
+     * {@link java.sql.DatabaseMetaData#getColumns} or {@link java.sql.DatabaseMetaData#getTypeInfo}.
+     * A provider knows the codes of the driver of its own product only, as another driver may give the
+     * same number another meaning; it is asked only for a code {@link JDBCType#valueOf(int)} does not
+     * know ({@link JdbcTypeCodes}), so that it cannot change the meaning of a standard one. By default
+     * it knows none.
+     *
+     * @param vendorTypeCode a type code outside {@link java.sql.Types}
+     * @return its JDBC type, {@link JDBCType#OTHER} for a code of the driver that has no JDBC type of
+     *         its own; empty for a code the provider does not know
+     */
+    default Optional<JDBCType> jdbcTypeOf(int vendorTypeCode) {
+        return Optional.empty();
     }
 
     /**

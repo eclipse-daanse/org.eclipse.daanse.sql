@@ -228,8 +228,8 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     public Optional<List<ColumnDefinition>> getAllColumnDefinitions(Connection connection, String catalog,
             String schemaPattern, String tableNamePattern, String columnNamePattern) throws SQLException {
         String schemaName = resolveSchema(schemaPattern, connection);
-        return Optional.of(DriverMetadata.columns(connection, schemaName, null, tableNamePattern, columnNamePattern,
-                (schema, table, column) -> null,
+        return Optional.of(DriverMetadata.columns(connection, this, schemaName, null, tableNamePattern,
+                columnNamePattern, (schema, table, column) -> null,
                 (namespace, table, column, driverDefault) -> "NULL".equals(driverDefault) ? null : driverDefault));
     }
 
@@ -299,7 +299,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Sequences not supported on this MariaDB version: {}", e.getMessage());
+            PassedOver.warn(LOGGER, "sequences", schemaName, "its sequences", e);
             return List.of();
         }
 
@@ -391,7 +391,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 }
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not load partitions from INFORMATION_SCHEMA.PARTITIONS: {}", e.getMessage());
+            PassedOver.warn(LOGGER, "partitions", schemaName, "the partitions of its tables", e);
             return List.of();
         }
         return List.copyOf(partitions);
@@ -741,6 +741,8 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 ORDER BY ROUTINE_NAME
                 """;
         List<Procedure> procedures = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "procedure definitions", "procedures",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -753,7 +755,8 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<ProcedureColumn> cols = paramMap.getOrDefault(specificName, List.of());
 
-                    Optional<String> fullDef = showCreateRoutine(connection, "PROCEDURE", schemaName, routineName);
+                    Optional<String> fullDef = showCreateRoutine(connection, "PROCEDURE", schemaName, routineName,
+                            unread);
 
                     procedures.add(new ProcedureRecord(new ProcedureReference(oSchema, routineName, specificName),
                             Procedure.ProcedureType.NO_RESULT, Optional.ofNullable(remarks), cols,
@@ -762,6 +765,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(procedures);
     }
 
@@ -778,6 +782,8 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 ORDER BY ROUTINE_NAME
                 """;
         List<Function> functions = new ArrayList<>();
+        PassedOver.PerObject unread = PassedOver.objects(LOGGER, "function definitions", "functions",
+                "their CREATE statements");
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -790,7 +796,8 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
                     List<FunctionColumn> cols = paramMap.getOrDefault(specificName, List.of());
 
-                    Optional<String> fullDef = showCreateRoutine(connection, "FUNCTION", schemaName, routineName);
+                    Optional<String> fullDef = showCreateRoutine(connection, "FUNCTION", schemaName, routineName,
+                            unread);
 
                     functions.add(new FunctionRecord(new FunctionReference(oSchema, routineName, specificName),
                             Function.FunctionType.NO_TABLE, Optional.ofNullable(remarks), cols,
@@ -799,13 +806,15 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 }
             }
         }
+        unread.report(schemaName);
         return List.copyOf(functions);
     }
 
 
-    private Optional<String> showCreateRoutine(Connection connection, String kind, String schemaName, String name) {
-        // SHOW CREATE PROCEDURE / FUNCTION returns the full DDL. Silently skip if
-        // permissions are missing.
+    private Optional<String> showCreateRoutine(Connection connection, String kind, String schemaName, String name,
+            PassedOver.PerObject unread) {
+        // SHOW CREATE PROCEDURE / FUNCTION returns the full DDL; it may refuse a user whom ROUTINES
+        // names the routine to because the user may execute it.
         String quotedSchema = "`" + schemaName.replace("`", "``") + "`";
         String quotedName = "`" + name.replace("`", "``") + "`";
         String sql = "SHOW CREATE " + kind + " " + quotedSchema + "." + quotedName;
@@ -816,7 +825,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 return Optional.ofNullable(def);
             }
         } catch (SQLException e) {
-            LOGGER.debug("Could not retrieve DDL for {} {}.{}: {}", kind, schemaName, name, e.getMessage());
+            unread.failed(name, e);
         }
         return Optional.empty();
     }
@@ -1164,6 +1173,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                         Optional.of("Y".equalsIgnoreCase(rs.getString("Admin_option")) ? "YES" : "NO")));
             }
         } catch (SQLException e) {
+            PassedOver.warn(LOGGER, "role memberships", "the roles its users and roles hold", e);
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));
@@ -1196,6 +1206,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                                 : org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
             }
         } catch (SQLException e) {
+            PassedOver.warn(LOGGER, "users and roles", "its users and roles", e);
             return Optional.empty();
         }
         return Optional.of(List.copyOf(result));

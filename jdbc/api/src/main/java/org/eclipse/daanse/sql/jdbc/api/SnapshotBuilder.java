@@ -23,6 +23,8 @@ import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 public interface SnapshotBuilder {
 
     /**
+     * A snapshot read through JDBC alone, as {@link #createMetaInfo(Connection)} reads it.
+     *
      * @param dataSource pooled or unpooled source from which a {@link Connection}
      *                   is borrowed and immediately released
      * @return MetaInfo snapshot
@@ -31,6 +33,10 @@ public interface SnapshotBuilder {
     MetaInfo createMetaInfo(DataSource dataSource) throws SQLException;
 
     /**
+     * A snapshot read through JDBC alone. Without a {@link MetadataProvider} only the type codes of
+     * {@link java.sql.Types} are known: a code the driver reports of its own is read as
+     * {@link java.sql.JDBCType#OTHER} and logged as unknown ({@link JdbcTypeCodes}).
+     *
      * @param connection caller-managed connection (not closed by this method)
      * @return MetaInfo snapshot
      * @throws SQLException on database access error
