@@ -45,9 +45,11 @@ import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
+@EnabledIfSystemProperty(named = "integration.docker", matches = "true")
 class MariaDBMetadataProviderTest {
 
     private static final String DATABASE = "testdb";
