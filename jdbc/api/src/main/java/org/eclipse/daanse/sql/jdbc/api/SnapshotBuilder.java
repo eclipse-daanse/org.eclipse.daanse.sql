@@ -33,7 +33,8 @@ public interface SnapshotBuilder {
     MetaInfo createMetaInfo(DataSource dataSource) throws SQLException;
 
     /**
-     * A snapshot read through JDBC alone. Without a {@link MetadataProvider} only the type codes of
+     * A snapshot read through JDBC alone, asked for and read in {@link MetadataScope#USER}: the driver
+     * shows what the connected user sees. Without a {@link MetadataProvider} only the type codes of
      * {@link java.sql.Types} are known: a code the driver reports of its own is read as
      * {@link java.sql.JDBCType#OTHER} and logged as unknown ({@link JdbcTypeCodes}).
      *

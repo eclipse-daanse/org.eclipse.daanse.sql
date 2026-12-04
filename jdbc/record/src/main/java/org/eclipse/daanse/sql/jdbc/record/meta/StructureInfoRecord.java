@@ -85,7 +85,10 @@ public record StructureInfoRecord(
                 synonyms, requestedScope, scope, Set.of());
     }
 
-    /** Compatibility constructor without the scopes: asked for and read in {@link MetadataScope#DATABASE}. */
+    /**
+     * Compatibility constructor without the scopes: asked for and read in {@link MetadataScope#USER},
+     * as a snapshot that names neither claims no more than what the connected user sees.
+     */
     public StructureInfoRecord(List<CatalogReference> catalogs, List<SchemaReference> schemas,
             List<TableDefinition> tables, List<ColumnDefinition> columns, List<ImportedKey> importedKeys,
             List<PrimaryKey> primaryKeys, List<Trigger> triggers, List<Sequence> sequences,
@@ -98,7 +101,7 @@ public record StructureInfoRecord(
         this(catalogs, schemas, tables, columns, importedKeys, primaryKeys, triggers, sequences, checkConstraints,
                 uniqueConstraints, userDefinedTypes, viewDefinitions, procedures, functions, materializedViews,
                 partitions, tablePrivileges, columnPrivileges, objectPrivileges, roleMemberships, principals,
-                synonyms, MetadataScope.DATABASE, MetadataScope.DATABASE);
+                synonyms, MetadataScope.USER, MetadataScope.USER);
     }
 
     /** Compatibility constructor without synonyms. */

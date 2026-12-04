@@ -19,7 +19,7 @@ a whole snapshot with it. The helpers all providers share are in `…db.common.m
 | DuckDB | `org.eclipse.daanse.sql.dialect.db.duckdb` | `DuckDbMetadataProvider` |
 
 ClickHouse, Derby, Hive, Impala and SQLite have a dialect and no provider; their snapshot is what
-the JDBC driver reports.
+the JDBC driver reports, in scope `USER`.
 
 ## Finding the dialect and the provider of a database
 
@@ -36,7 +36,7 @@ Dialect dialect = factory.orElseThrow().createDialect(connection);
 ```
 
 Both answer empty for a database without its module. Without a provider, `DatabaseServiceImpl`
-reads the snapshot through JDBC alone. In OSGi both factories are services of the module's bundle;
+reads the snapshot through JDBC alone, in scope `USER`. In OSGi both factories are services of the module's bundle;
 a dialect factory carries the property `org.eclipse.daanse.dialect.name`.
 
 ## Two scopes: the whole database, or what the user may see
@@ -60,7 +60,10 @@ info.structureInfo().scope();            // USER
 ```
 
 `MetadataProviders.forConnection(connection)` and `forProductName(name)` without a scope, and every
-provider made with its constructor without arguments, read in `DATABASE`.
+provider made with its constructor without arguments, read in `DATABASE`. A snapshot read without a
+provider, `createMetaInfo(connection)` or with `MetadataProvider.EMPTY`, shows what the JDBC driver
+shows the connected user, and says `USER` for both scopes: nothing else was asked for. `DATABASE`
+needs the provider of the database.
 
 ### A connection that may not read the whole database
 

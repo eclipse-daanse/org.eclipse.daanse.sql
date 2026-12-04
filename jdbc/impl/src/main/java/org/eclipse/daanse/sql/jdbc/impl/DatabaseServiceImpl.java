@@ -948,8 +948,9 @@ public class DatabaseServiceImpl implements DatabaseService {
     private MetaInfo readMetaInfo(DatabaseMetaData databaseMetaData, SchemaFilter filter) throws SQLException {
         Steps steps = new Steps();
         DatabaseInfo databaseInfo = readDatabaseInfo(databaseMetaData);
-        LOGGER.info("Reading the metadata of {} {}.{} through JDBC alone", databaseInfo.databaseProductName(),
-                databaseInfo.databaseMajorVersion(), databaseInfo.databaseMinorVersion());
+        LOGGER.info("Reading the metadata of {} {}.{} through JDBC alone, in scope USER",
+                databaseInfo.databaseProductName(), databaseInfo.databaseMajorVersion(),
+                databaseInfo.databaseMinorVersion());
         IdentifierInfo identifierInfo = readIdentifierInfo(databaseMetaData);
         steps.begin("type info");
         List<TypeInfo> typeInfos = getTypeInfo(databaseMetaData, MetadataProvider.EMPTY);
@@ -1083,10 +1084,11 @@ public class DatabaseServiceImpl implements DatabaseService {
             steps.done(Source.JDBC, primaryKeys.size() + importedKeys.size());
         }
 
-        StructureInfo structureInfo = new StructureInfoRecord(catalogs, schemas, tables, columns, importedKeys, primaryKeys,
+        // JDBC shows what the connected user sees, and nothing else was asked for
+        return new StructureInfoRecord(catalogs, schemas, tables, columns, importedKeys, primaryKeys, List.of(),
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of());
-        return structureInfo;
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), MetadataScope.USER,
+                MetadataScope.USER);
     }
 
     /**

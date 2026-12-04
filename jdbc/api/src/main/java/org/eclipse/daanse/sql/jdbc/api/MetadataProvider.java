@@ -66,9 +66,14 @@ public interface MetadataProvider {
     /**
      * No-op provider that returns {@link Optional#empty()} for every query, forcing
      * callers of {@link MetaDataQueries} modern methods to fall back to the JDBC
-     * path. Use when the dialect has no precomputed metadata to serve.
+     * path. Use when the dialect has no precomputed metadata to serve. It reads in
+     * {@link MetadataScope#USER} only, as JDBC shows what the connected user sees.
      */
     MetadataProvider EMPTY = new MetadataProvider() {
+        @Override
+        public MetadataScope scope() {
+            return MetadataScope.USER;
+        }
     };
 
     /**
