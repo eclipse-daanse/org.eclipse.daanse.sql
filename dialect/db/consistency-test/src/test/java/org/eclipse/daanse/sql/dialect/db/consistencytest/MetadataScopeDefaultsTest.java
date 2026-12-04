@@ -38,14 +38,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * Who asks for no scope reads the whole database: a provider, a snapshot and the resolver by product
- * name say {@link MetadataScope#DATABASE} unless another scope was asked for.
+ * A provider and the resolver by product name read the whole database, {@link MetadataScope#DATABASE},
+ * unless another scope was asked for. A snapshot that names no scope, and the provider that serves
+ * nothing, claim no more than what the connected user sees, {@link MetadataScope#USER}.
  */
 class MetadataScopeDefaultsTest {
 
     @Test
     void aProviderReadsInDatabaseScopeAndNeedsNoRightOfItsOwn() throws SQLException {
-        MetadataProvider provider = MetadataProvider.EMPTY;
+        MetadataProvider provider = new MetadataProvider() {
+        };
 
         assertThat(provider.scope()).isEqualTo(MetadataScope.DATABASE);
         assertThat(provider.effectiveScope(null)).isEqualTo(MetadataScope.DATABASE);
@@ -58,8 +60,18 @@ class MetadataScopeDefaultsTest {
         assertThat(MetadataProvider.EMPTY.withScope(MetadataScope.USER)).isSameAs(MetadataProvider.EMPTY);
     }
 
+    /** It reads through JDBC, which shows what the connected user sees, asked for a scope or not. */
     @Test
-    void aStructureInfoWithoutScopesWasAskedForAndReadInDatabaseScope() {
+    void theProviderThatServesNothingReadsInUserScope() throws SQLException {
+        MetadataProvider empty = MetadataProvider.EMPTY.withScope(MetadataScope.DATABASE);
+
+        assertThat(empty).isSameAs(MetadataProvider.EMPTY);
+        assertThat(empty.scope()).isEqualTo(MetadataScope.USER);
+        assertThat(empty.effectiveScope(null)).isEqualTo(MetadataScope.USER);
+    }
+
+    @Test
+    void aStructureInfoWithoutScopesWasAskedForAndReadInUserScope() {
         StructureInfo plain = new StructureInfo() {
             @Override
             public List<CatalogReference> catalogs() {
@@ -92,12 +104,12 @@ class MetadataScopeDefaultsTest {
             }
         };
 
-        assertThat(plain.requestedScope()).isEqualTo(MetadataScope.DATABASE);
-        assertThat(plain.scope()).isEqualTo(MetadataScope.DATABASE);
+        assertThat(plain.requestedScope()).isEqualTo(MetadataScope.USER);
+        assertThat(plain.scope()).isEqualTo(MetadataScope.USER);
     }
 
     @Test
-    void theRecordBuiltWithoutScopesWasAskedForAndReadInDatabaseScope() {
+    void theRecordBuiltWithoutScopesWasAskedForAndReadInUserScope() {
         StructureInfoRecord withSynonyms = new StructureInfoRecord(List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
@@ -106,8 +118,8 @@ class MetadataScopeDefaultsTest {
                 List.of(), List.of(), List.of());
 
         for (StructureInfoRecord record : List.of(withSynonyms, plainJdbc)) {
-            assertThat(record.requestedScope()).isEqualTo(MetadataScope.DATABASE);
-            assertThat(record.scope()).isEqualTo(MetadataScope.DATABASE);
+            assertThat(record.requestedScope()).isEqualTo(MetadataScope.USER);
+            assertThat(record.scope()).isEqualTo(MetadataScope.USER);
         }
     }
 

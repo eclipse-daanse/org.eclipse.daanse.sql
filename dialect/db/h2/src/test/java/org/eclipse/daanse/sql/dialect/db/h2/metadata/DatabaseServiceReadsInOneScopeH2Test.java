@@ -134,6 +134,37 @@ class DatabaseServiceReadsInOneScopeH2Test {
     }
 
     /**
+     * Without a provider, or with the one that serves nothing, JDBC shows what the connected user
+     * sees: the snapshot says {@code USER} for both scopes, strict or not, whatever the user may see.
+     */
+    @Test
+    void aSnapshotThroughJdbcAloneIsOneOfWhatTheUserSees() throws SQLException {
+        DatabaseServiceImpl service = new DatabaseServiceImpl();
+
+        List<StructureInfo> alone = List.of(service.createMetaInfo(connection).structureInfo(),
+                service.createMetaInfo(connection, (name, system) -> true).structureInfo(),
+                service.createMetaInfo(connection, MetadataProvider.EMPTY, true).structureInfo(),
+                service.createMetaInfo(connection, MetadataProvider.EMPTY.withScope(MetadataScope.DATABASE))
+                        .structureInfo());
+
+        for (StructureInfo structure : alone) {
+            assertThat(structure.requestedScope()).isEqualTo(MetadataScope.USER);
+            assertThat(structure.scope()).isEqualTo(MetadataScope.USER);
+            assertThat(structure.tables()).extracting(t -> t.table().name()).contains("ORDERS", "SECRET");
+        }
+    }
+
+    /** The provider of the database reads the whole of it, as before. */
+    @Test
+    void theProviderOfTheDatabaseReadsItInDatabaseScope() throws SQLException {
+        StructureInfo structure = new DatabaseServiceImpl()
+                .createMetaInfo(connection, new H2MetadataProvider(), true).structureInfo();
+
+        assertThat(structure.requestedScope()).isEqualTo(MetadataScope.DATABASE);
+        assertThat(structure.scope()).isEqualTo(MetadataScope.DATABASE);
+    }
+
+    /**
      * Reads {@code VISIBLE} and {@code HIDDEN} in {@code DATABASE}, {@code VISIBLE} in {@code USER};
      * counts what it reads.
      */

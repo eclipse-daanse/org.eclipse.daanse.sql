@@ -131,11 +131,11 @@ public interface StructureInfo {
     /**
      * The scope the snapshot was asked for.
      *
-     * @return the scope asked for; {@link MetadataScope#DATABASE} where none was, as for a snapshot
-     *         read through JDBC alone, whose driver decides what it shows
+     * @return the scope asked for; {@link MetadataScope#USER} where none was, as for a snapshot read
+     *         through JDBC alone, which shows what the connected user sees
      */
     default MetadataScope requestedScope() {
-        return MetadataScope.DATABASE;
+        return MetadataScope.USER;
     }
 
     /**
@@ -143,10 +143,10 @@ public interface StructureInfo {
      * {@link MetadataScope#DATABASE} was asked for and the connection may not read the whole
      * database.
      *
-     * @return the scope read in; {@link MetadataScope#DATABASE} where none was asked for
+     * @return the scope read in; {@link MetadataScope#USER} where none was asked for
      */
     default MetadataScope scope() {
-        return MetadataScope.DATABASE;
+        return MetadataScope.USER;
     }
 
     /**
