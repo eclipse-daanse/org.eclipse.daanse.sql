@@ -99,7 +99,9 @@ class MariaDBGeneratorsRoundTripTest {
         assertThat(preparedPaging.clause()).isEqualTo("OFFSET ?");
         preparedPaging = dialect.paginationGenerator().paginatePrepared(true, true);
         assertThat(preparedPaging.clause()).isEqualTo("LIMIT ? OFFSET ?");
-        assertSelectIdRowCountAndFirstWithParams(conn, "SELECT id FROM `rt`.`users` ORDER BY id" + preparedPaging.clause(), List.of(2, 1), 2, 2);
+        assertSelectIdRowCountAndFirstWithParams(conn,
+                "SELECT id FROM `rt`.`users` ORDER BY id " + preparedPaging.clause(),
+                List.of(2, 1), 2, 2);
     }
 
     @Test
