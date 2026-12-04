@@ -97,12 +97,14 @@ class MicrosoftSqlServerGeneratorsRoundTripTest {
         PreparedPaging preparedPaging = dialect.paginationGenerator().paginatePrepared(false, false);
         assertThat(preparedPaging.clause()).isEqualTo("");
         preparedPaging = dialect.paginationGenerator().paginatePrepared(true, false);
-        assertThat(preparedPaging.clause()).isEqualTo("OFFSET ? ROWS");
-        preparedPaging = dialect.paginationGenerator().paginatePrepared(false, true);
         assertThat(preparedPaging.clause()).isEqualTo("FETCH NEXT ? ROWS ONLY");
+        preparedPaging = dialect.paginationGenerator().paginatePrepared(false, true);
+        assertThat(preparedPaging.clause()).isEqualTo("OFFSET ? ROWS");
         preparedPaging = dialect.paginationGenerator().paginatePrepared(true, true);
         assertThat(preparedPaging.clause()).isEqualTo("OFFSET ? ROWS FETCH NEXT ? ROWS ONLY");
-        assertSelectIdRowCountAndFirstWithParams(conn, "SELECT id FROM [dbo].[users] ORDER BY id " + preparedPaging.clause(), List.of(1, 2), 2, 2);
+        assertSelectIdRowCountAndFirstWithParams(conn,
+                "SELECT id FROM [dbo].[users] ORDER BY id " + preparedPaging.clause(),
+                List.of(1, 2), 2, 2);
     }
 
     @Test
