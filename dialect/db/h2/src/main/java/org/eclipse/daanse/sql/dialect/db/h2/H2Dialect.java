@@ -30,13 +30,10 @@ import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class H2Dialect extends AbstractJdbcDialect {
 
     private volatile PaginationGenerator cachedPaginationGenerator;
-    private static final Logger LOGGER = LoggerFactory.getLogger(H2Dialect.class);
 
     private static final String SUPPORTED_PRODUCT_NAME = "H2";
 
