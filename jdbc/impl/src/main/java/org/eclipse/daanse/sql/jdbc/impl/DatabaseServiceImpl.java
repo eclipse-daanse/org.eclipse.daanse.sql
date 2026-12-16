@@ -1179,41 +1179,6 @@ public class DatabaseServiceImpl implements DatabaseService {
         return typesArr;
     }
 
-    private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, CatalogReference catalog)
-            throws SQLException {
-        return getTableDefinitions(databaseMetaData, List.of());
-    }
-
-    private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, CatalogReference catalog,
-            List<String> types) throws SQLException {
-        String[] typesArr = typesArrayForFilterNull(types);
-        return getTableDefinitions(databaseMetaData, catalog.name(), null, null, typesArr);
-    }
-
-    private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, SchemaReference schema)
-            throws SQLException {
-        return getTableDefinitions(databaseMetaData, schema, List.of());
-    }
-
-    private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, SchemaReference schema,
-            List<String> types) throws SQLException {
-        String[] typesArr = typesArrayForFilterNull(types);
-
-        String catalog = schema.catalog().map(CatalogReference::name).orElse(null);
-        return getTableDefinitions(databaseMetaData, catalog, schema.name(), null, typesArr);
-    }
-
-    private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, TableReference table)
-            throws SQLException {
-
-        Optional<SchemaReference> oSchema = table.schema();
-        String schema = oSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> oCatalog = oSchema.flatMap(SchemaReference::catalog);
-        String catalog = oCatalog.map(CatalogReference::name).orElse(null);
-
-        return getTableDefinitions(databaseMetaData, catalog, schema, table.name(), null);
-    }
-
     private List<TableDefinition> getTableDefinitions(DatabaseMetaData databaseMetaData, String catalog,
             String schemaPattern, String tableNamePattern, String types[]) throws SQLException {
 
@@ -1374,31 +1339,6 @@ public class DatabaseServiceImpl implements DatabaseService {
             throws SQLException {
         return getColumnDefinitions(databaseMetaData, provider, null, null, null, null);
 
-    }
-
-    private List<ColumnDefinition> getColumnDefinitions(DatabaseMetaData databaseMetaData, MetadataProvider provider,
-            TableReference table) throws SQLException {
-
-        String sTable = table.name();
-        Optional<SchemaReference> oSchema = table.schema();
-        String schema = oSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> oCatalog = oSchema.flatMap(SchemaReference::catalog);
-        String catalog = oCatalog.map(CatalogReference::name).orElse(null);
-
-        return getColumnDefinitions(databaseMetaData, provider, catalog, schema, sTable, null);
-    }
-
-    private List<ColumnDefinition> getColumnDefinitions(DatabaseMetaData databaseMetaData, MetadataProvider provider,
-            ColumnReference column) throws SQLException {
-
-        Optional<TableReference> oTable = column.table();
-        String table = oTable.map(TableReference::name).orElse(null);
-        Optional<SchemaReference> oSchema = oTable.flatMap(TableReference::schema);
-        String schema = oSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> oCatalog = oSchema.flatMap(SchemaReference::catalog);
-        String catalog = oCatalog.map(CatalogReference::name).orElse(null);
-
-        return getColumnDefinitions(databaseMetaData, provider, catalog, schema, table, column.name());
     }
 
     private List<ColumnDefinition> getColumnDefinitions(DatabaseMetaData databaseMetaData, MetadataProvider provider,
@@ -1840,15 +1780,6 @@ public class DatabaseServiceImpl implements DatabaseService {
         }
     }
 
-    private List<ImportedKey> getExportedKeys(DatabaseMetaData databaseMetaData, TableReference table)
-            throws SQLException {
-        Optional<SchemaReference> oSchema = table.schema();
-        String schema = oSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> oCatalog = oSchema.flatMap(SchemaReference::catalog);
-        String catalog = oCatalog.map(CatalogReference::name).orElse(null);
-        return getExportedKeys(databaseMetaData, catalog, schema, table.name());
-    }
-
     private List<ImportedKey> getExportedKeys(DatabaseMetaData databaseMetaData, String catalog, String schema,
             String tableName) throws SQLException {
         List<ImportedKey> exportedKeys = new ArrayList<>();
@@ -1860,22 +1791,6 @@ public class DatabaseServiceImpl implements DatabaseService {
             }
         }
         return List.copyOf(exportedKeys);
-    }
-
-    private List<ImportedKey> getCrossReference(DatabaseMetaData databaseMetaData, TableReference parentTable,
-            TableReference foreignTable) throws SQLException {
-        Optional<SchemaReference> parentSchema = parentTable.schema();
-        String pSchema = parentSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> parentCatalog = parentSchema.flatMap(SchemaReference::catalog);
-        String pCatalog = parentCatalog.map(CatalogReference::name).orElse(null);
-
-        Optional<SchemaReference> foreignSchema = foreignTable.schema();
-        String fSchema = foreignSchema.map(SchemaReference::name).orElse(null);
-        Optional<CatalogReference> foreignCatalog = foreignSchema.flatMap(SchemaReference::catalog);
-        String fCatalog = foreignCatalog.map(CatalogReference::name).orElse(null);
-
-        return getCrossReference(databaseMetaData, pCatalog, pSchema, parentTable.name(),
-                fCatalog, fSchema, foreignTable.name());
     }
 
     private List<ImportedKey> getCrossReference(DatabaseMetaData databaseMetaData, String parentCatalog,

@@ -31,7 +31,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
@@ -177,24 +176,6 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
         if (init.quotingPolicy() != null) {
             setQuotingPolicy(init.quotingPolicy());
         }
-    }
-
-    private static Set<String> deduceSqlKeywords(DatabaseMetaData metaData) {
-        Set<String> result = new HashSet<>(SQL92_RESERVED_LOWER);
-        try {
-            String csv = metaData.getSQLKeywords();
-            if (csv != null && !csv.isEmpty()) {
-                for (String kw : csv.split(",")) {
-                    String trimmed = kw.trim().toLowerCase(Locale.ROOT);
-                    if (!trimmed.isEmpty()) {
-                        result.add(trimmed);
-                    }
-                }
-            }
-        } catch (SQLException ignored) {
-            // Driver doesn't support getSQLKeywords; fall back to SQL-92 baseline.
-        }
-        return Set.copyOf(result);
     }
 
     private static final Set<String> SQL92_RESERVED_LOWER = Set.of("all", "and", "any", "as", "asc", "between", "by",

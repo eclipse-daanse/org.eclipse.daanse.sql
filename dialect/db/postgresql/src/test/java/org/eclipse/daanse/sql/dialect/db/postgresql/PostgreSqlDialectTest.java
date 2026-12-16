@@ -31,14 +31,12 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 
 import org.eclipse.daanse.sql.dialect.api.DialectInitData;
-import org.eclipse.daanse.sql.jdbc.api.meta.IdentifierInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class PostgreSqlDialectTest {
     private Connection connection = mock(Connection.class);
     private DatabaseMetaData metaData = mock(DatabaseMetaData.class);
-    private IdentifierInfo identifierInfo = mock(IdentifierInfo.class);
     private PostgreSqlDialect dialect;
 
     @BeforeEach
