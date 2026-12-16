@@ -132,8 +132,7 @@ public class DeparserColumResolver extends JSQLColumResolver {
      * resolving and writing, to put back what was held out of the resolver.
      */
     String getResolvedStatementText(Statement st, Runnable afterResolve) {
-        if (st instanceof Select) {
-            Select select = (Select) st;
+        if (st instanceof Select select) {
             // the resolver qualifies every table, CTE references included; remember
             // which ones the query wrote without a schema
             Set<Table> writtenUnqualified = Collections.newSetFromMap(new IdentityHashMap<>());

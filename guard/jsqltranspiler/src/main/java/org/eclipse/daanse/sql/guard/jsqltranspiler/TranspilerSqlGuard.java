@@ -119,13 +119,13 @@ public class TranspilerSqlGuard implements SqlGuard {
             Statement st = statements.get(0);
 
             // we can test for SELECT, though in practise it won't protect us from harmful statements
-            if (st instanceof Select) {
+            if (st instanceof Select select) {
 
                 // A statement can parse as a Select yet still carry a data-modifying
                 // statement wrapped in a WITH item (e.g. WITH x AS (UPDATE ...) SELECT ...).
                 // The resolver does not populate its update/insert column lists for that
                 // case, so reject it explicitly before anything else.
-                validateReadOnly((Select) st);
+                validateReadOnly(select);
 
                 // what the statement may contain, by the kind of each node; reads every
                 // string literal once so that the dialect writes it again
@@ -139,7 +139,7 @@ public class TranspilerSqlGuard implements SqlGuard {
                 Set<Column> writtenColumns = DeparserColumResolver.columnsOf(st);
 
                 // ORDER BY an output alias: the resolver does not know output aliases
-                OutputAliasOrdering aliasOrdering = OutputAliasOrdering.detach((Select) st, dialect.caseFolding());
+                OutputAliasOrdering aliasOrdering = OutputAliasOrdering.detach(select, dialect.caseFolding());
 
                 resolver.resolve(st);
 
