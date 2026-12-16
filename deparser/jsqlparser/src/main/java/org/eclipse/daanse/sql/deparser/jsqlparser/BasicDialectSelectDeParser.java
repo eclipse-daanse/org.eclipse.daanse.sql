@@ -60,8 +60,8 @@ public class BasicDialectSelectDeParser extends SelectDeParser {
 
     private BasicDialectExpressionDeParser currentExpressionDeParser() {
         ExpressionVisitor<StringBuilder> visitor = getExpressionVisitor();
-        return visitor instanceof BasicDialectExpressionDeParser
-                ? (BasicDialectExpressionDeParser) visitor
+        return visitor instanceof BasicDialectExpressionDeParser bdedp
+                ? bdedp
                 : null;
     }
 
