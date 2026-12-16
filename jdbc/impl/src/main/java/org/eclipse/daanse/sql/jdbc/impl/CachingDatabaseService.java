@@ -12,6 +12,7 @@ package org.eclipse.daanse.sql.jdbc.impl;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -23,7 +24,7 @@ import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 public final class CachingDatabaseService extends DatabaseServiceImpl {
 
     private final Duration ttl;
-    private final Map<DataSource, Entry> cache = java.util.Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<DataSource, Entry> cache = Collections.synchronizedMap(new WeakHashMap<>());
 
     private record Entry(MetaInfo info, Instant expiresAt) {}
 

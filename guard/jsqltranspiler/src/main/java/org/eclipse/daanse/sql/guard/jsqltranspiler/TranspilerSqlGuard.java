@@ -45,6 +45,7 @@ import ai.starlake.transpiler.schema.JdbcMetaData;
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.StatementFeatures;
 import net.sf.jsqlparser.statement.Statements;
@@ -71,7 +72,7 @@ public class TranspilerSqlGuard implements SqlGuard {
     private static final Logger LOGGER = LoggerFactory.getLogger(TranspilerSqlGuard.class);
     private JdbcMetaData jdbcMetaDataToCopy;
     private CanonicalNames canonicalNames;
-    private List<String> whitelistFunctionsPatterns = new ArrayList<String>();
+    private List<String> whitelistFunctionsPatterns = new ArrayList<>();
     private Dialect dialect;
     private DialectDeparser dialectDeparser;
 
@@ -135,7 +136,7 @@ public class TranspilerSqlGuard implements SqlGuard {
                 WrittenNames.inlineWindows(st);
 
                 // before any resolver adds columns of its own (it expands every *)
-                Set<net.sf.jsqlparser.schema.Column> writtenColumns = DeparserColumResolver.columnsOf(st);
+                Set<Column> writtenColumns = DeparserColumResolver.columnsOf(st);
 
                 // ORDER BY an output alias: the resolver does not know output aliases
                 OutputAliasOrdering aliasOrdering = OutputAliasOrdering.detach((Select) st, dialect.caseFolding());

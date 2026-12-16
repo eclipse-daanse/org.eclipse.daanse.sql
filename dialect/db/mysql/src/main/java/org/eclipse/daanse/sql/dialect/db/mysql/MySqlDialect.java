@@ -23,16 +23,23 @@ package org.eclipse.daanse.sql.dialect.db.mysql;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.JDBCType;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.DialectVersion;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
@@ -44,6 +51,8 @@ import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
@@ -64,8 +73,8 @@ public class MySqlDialect extends AbstractJdbcDialect {
      * {@code xml} as national large objects, its images as {@code varbinary(max)}).
      */
     @Override
-    public String nativeType(org.eclipse.daanse.sql.model.schema.ColumnMetaData meta) {
-        java.sql.JDBCType type = meta.dataType();
+    public String nativeType(ColumnMetaData meta) {
+        JDBCType type = meta.dataType();
         if (type == null) {
             return super.nativeType(meta);
         }
@@ -105,34 +114,34 @@ public class MySqlDialect extends AbstractJdbcDialect {
         return "DATETIME";
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator cachedPaginationGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator cachedMergeGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cachedCteGenerator;
+    private volatile PaginationGenerator cachedPaginationGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
+    private volatile CteGenerator cachedCteGenerator;
 
     /** JDBC-free constructor for SQL generation. Uses MySQL backtick quoting. */
     public MySqlDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults().withQuoteIdentifierString("`"));
+        super(DialectInitData.ansiDefaults().withQuoteIdentifierString("`"));
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public MySqlDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public MySqlDialect(DialectInitData init) {
         super(init);
     }
 
-    public static boolean looksLikeInfobright(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public static boolean looksLikeInfobright(DialectInitData init) {
         String version = init.productVersion();
-        return version != null && version.toLowerCase(java.util.Locale.ROOT).contains("infobright");
+        return version != null && version.toLowerCase(Locale.ROOT).contains("infobright");
     }
 
     /** MySQL/MariaDB: {@code LIMIT [offset,] count} — both forms accepted. */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
         var local = cachedPaginationGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+        local = new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 StringBuilder sb = new StringBuilder();
                 if (limit.isPresent()) {
                     if (limit.getAsLong() < 0)
@@ -190,8 +199,8 @@ public class MySqlDialect extends AbstractJdbcDialect {
      * takes such a version.
      */
     protected boolean upsertRowAlias() {
-        return org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)
-                || dialectVersion.atLeast(new org.eclipse.daanse.sql.dialect.api.DialectVersion(8, 0, 19));
+        return DialectVersion.UNKNOWN.equals(dialectVersion)
+                || dialectVersion.atLeast(new DialectVersion(8, 0, 19));
     }
 
     /**
@@ -200,18 +209,18 @@ public class MySqlDialect extends AbstractJdbcDialect {
      * {@code ON DUPLICATE KEY UPDATE key = key}, which leaves the row of a key that is there.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator mergeGenerator() {
+    public MergeGenerator mergeGenerator() {
         var local = cachedMergeGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator() {
+        local = new MergeGenerator() {
             @Override
             public boolean supportsMerge() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> upsert(UpsertSpec spec, java.util.List<String> values) {
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
                 if (values == null || values.size() != spec.insertColumns().size()) {
                     throw new IllegalArgumentException("values must match insertColumns in length");
                 }
@@ -251,7 +260,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
                         first = false;
                     }
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;
@@ -289,13 +298,13 @@ public class MySqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cteGenerator() {
+    public CteGenerator cteGenerator() {
         var local = cachedCteGenerator;
         if (local != null)
             return local;
-        boolean supports = org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)
+        boolean supports = DialectVersion.UNKNOWN.equals(dialectVersion)
                 || dialectVersion.atLeast(8, 0);
-        local = new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator() {
+        local = new CteGenerator() {
             @Override
             public boolean supportsRecursiveCte() {
                 return supports;
@@ -530,8 +539,8 @@ public class MySqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.PRESERVE;
     }
 
     /**
@@ -596,7 +605,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
     // Unified BitOperation methods
 
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         StringBuilder buf = new StringBuilder(64);
         StringBuilder result = switch (operation) {
         case AND -> buf.append("BIT_AND(").append(operand).append(")");
@@ -609,7 +618,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
         case NOR -> buf.append("CAST(~BIT_OR(").append(operand).append(") AS SIGNED)");
         case NXOR -> buf.append("CAST(~BIT_XOR(").append(operand).append(") AS SIGNED)");
         };
-        return java.util.Optional.of(result.toString());
+        return Optional.of(result.toString());
     }
 
     @Override
@@ -619,23 +628,23 @@ public class MySqlDialect extends AbstractJdbcDialect {
 
     /** {@code PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY c)} where {@link #supportsPercentileDisc()} says so. */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileDisc()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_DISC", percentile, desc, tableName, columnName)).toString());
     }
 
     /** {@code PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY c)} where {@link #supportsPercentileCont()} says so. */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileCont()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_CONT", percentile, desc, tableName, columnName)).toString());
     }
 
@@ -693,7 +702,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         StringBuilder buf = new StringBuilder(64);
         buf.append("GROUP_CONCAT");
@@ -712,7 +721,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
         }
         buf.append(")");
         // GROUP_CONCAT(DISTINCT cate_id ORDER BY cate_id ASC SEPARATOR ' ')
-        return java.util.Optional.of((buf).toString());
+        return Optional.of((buf).toString());
     }
 
     /**
@@ -720,9 +729,9 @@ public class MySqlDialect extends AbstractJdbcDialect {
      * a grouped query, not over the rows of one group, so it is no answer either (V-82). The measure is refused.
      */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     @Override
@@ -785,10 +794,10 @@ public class MySqlDialect extends AbstractJdbcDialect {
 
     @Override
     public String createTriggerUsingProcedure(String triggerName, String schemaName,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming timing,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
-            org.eclipse.daanse.sql.model.schema.TableReference table,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition,
+            Trigger.TriggerTiming timing,
+            Trigger.TriggerEvent event,
+            TableReference table,
+            Trigger.TriggerScope scope, String whenCondition,
             String procedureName) {
         String qualified = schemaName != null && !schemaName.isBlank()
                 ? quoteIdentifier(schemaName, procedureName).toString()
@@ -802,7 +811,7 @@ public class MySqlDialect extends AbstractJdbcDialect {
      * database and then refuses it: <em>Trigger in wrong schema</em>.
      */
     @Override
-    public String triggerName(String triggerName, org.eclipse.daanse.sql.model.schema.TableReference table) {
+    public String triggerName(String triggerName, TableReference table) {
         return table == null || table.schema().isEmpty() ? quoteIdentifier(triggerName)
                 : quoteIdentifier(table.schema().get().name(), triggerName);
     }
@@ -1017,11 +1026,11 @@ public class MySqlDialect extends AbstractJdbcDialect {
         return true;
     }
 
-    private static org.eclipse.daanse.sql.dialect.api.DialectInitData initDataFor(java.sql.Connection c) {
+    private static DialectInitData initDataFor(Connection c) {
         try {
-            return org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(c);
-        } catch (java.sql.SQLException e) {
-            return org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults();
+            return DialectInitData.fromConnection(c);
+        } catch (SQLException e) {
+            return DialectInitData.ansiDefaults();
         }
     }
 
@@ -1034,8 +1043,8 @@ public class MySqlDialect extends AbstractJdbcDialect {
      */
     @Override
     public boolean supportsUsers() {
-        return org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)
-                || dialectVersion.atLeast(new org.eclipse.daanse.sql.dialect.api.DialectVersion(5, 7, 8));
+        return DialectVersion.UNKNOWN.equals(dialectVersion)
+                || dialectVersion.atLeast(new DialectVersion(5, 7, 8));
     }
 
     @Override

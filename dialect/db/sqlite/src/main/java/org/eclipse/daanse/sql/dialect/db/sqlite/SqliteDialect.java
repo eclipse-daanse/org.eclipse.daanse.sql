@@ -20,17 +20,27 @@
  *   Stefan Bischof (bipolis.org) - initial
  */
 package org.eclipse.daanse.sql.dialect.db.sqlite;
-
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger;
+import org.eclipse.daanse.sql.model.sql.OrderedColumn;
+
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
+import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
+import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 
 public class SqliteDialect extends AbstractJdbcDialect {
@@ -62,17 +72,17 @@ public class SqliteDialect extends AbstractJdbcDialect {
         return "SMALLINT";
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator cachedPaginationGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator cachedReturningGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator cachedMergeGenerator;
+    private volatile PaginationGenerator cachedPaginationGenerator;
+    private volatile ReturningGenerator cachedReturningGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public SqliteDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public SqliteDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public SqliteDialect(DialectInitData init) {
         super(init);
     }
 
@@ -100,25 +110,25 @@ public class SqliteDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
-            String coalesce, String onOverflowTruncate, List<org.eclipse.daanse.sql.model.sql.OrderedColumn> columns) {
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+            String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         boolean ordered = columns != null && !columns.isEmpty();
         if (ordered && !dialectVersion.isUnknownOrAtLeast(3, 44)) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         if (ordered && distinct && !columns.stream().allMatch(c -> c.tableName() == null
                 && (operand.toString().equals(c.columnName())
                         || operand.toString().equals(quoteIdentifier(c.columnName()).toString())))) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         StringBuilder sep = new StringBuilder();
         quoteStringLiteral(sep, separator == null ? "," : separator);
         String order = ordered ? " ORDER BY " + buildOrderedColumnsClause(columns) : "";
         if (distinct) {
-            return java.util.Optional.of("(SELECT group_concat(value, " + sep
+            return Optional.of("(SELECT group_concat(value, " + sep
                     + ") FROM json_each(json_group_array(DISTINCT " + operand + order + ")))");
         }
-        return java.util.Optional.of("group_concat(" + operand + ", " + sep + order + ")");
+        return Optional.of("group_concat(" + operand + ", " + sep + order + ")");
     }
 
     /**
@@ -139,10 +149,10 @@ public class SqliteDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
-            List<org.eclipse.daanse.sql.model.sql.OrderedColumn> columns) {
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+            List<OrderedColumn> columns) {
         if (!supportsNthValue()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         StringBuilder sb = new StringBuilder("json_extract(json_group_array(").append(operand);
         if (columns != null && !columns.isEmpty()) {
@@ -153,9 +163,9 @@ public class SqliteDialect extends AbstractJdbcDialect {
             sb.append(" FILTER (WHERE ").append(operand).append(" IS NOT NULL)");
         }
         sb.append(", ");
-        int index = org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator.nthIndex(n) - 1;
+        int index = AggregationGenerator.nthIndex(n) - 1;
         quoteStringLiteral(sb, "$[" + index + "]");
-        return java.util.Optional.of(sb.append(')').toString());
+        return Optional.of(sb.append(')').toString());
     }
 
     /**
@@ -177,24 +187,24 @@ public class SqliteDialect extends AbstractJdbcDialect {
 
     /** The {@code max(1, ceil(p n))}-th value: the first whose cumulative share reaches p; NULL for no value. */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileDisc()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         String col = column(tableName, columnName);
         String pn = "(" + percentile + " * count(" + col + "))";
         String ceil = "(CAST(" + pn + " AS INTEGER) + (" + pn + " > CAST(" + pn + " AS INTEGER)))";
-        return java.util.Optional.of("json_extract(" + sortedArray(col, desc) + ", '$[' || (max(1, " + ceil
+        return Optional.of("json_extract(" + sortedArray(col, desc) + ", '$[' || (max(1, " + ceil
                 + ") - 1) || ']')");
     }
 
     /** The value at {@code p (n - 1)} of the sorted values counted from 0, interpolated; NULL for no value. */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileCont()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         String col = column(tableName, columnName);
         String array = sortedArray(col, desc);
@@ -203,7 +213,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
         String frac = "(" + r + " - " + lo + ")";
         String atLo = "json_extract(" + array + ", '$[' || " + lo + " || ']')";
         String atHi = "json_extract(" + array + ", '$[' || (" + lo + " + (" + frac + " > 0)) || ']')";
-        return java.util.Optional.of("(" + atLo + " + " + frac + " * (" + atHi + " - " + atLo + "))");
+        return Optional.of("(" + atLo + " + " + frac + " * (" + atHi + " - " + atLo + "))");
     }
 
     private String column(String tableName, String columnName) {
@@ -249,7 +259,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
     public String foreignKeyClause(String constraintName, List<String> fkColumns, TableReference referencedTable,
             List<String> referencedColumns, String onDelete, String onUpdate) {
         TableReference unqualified = referencedTable == null ? null
-                : new TableReference(java.util.Optional.empty(), referencedTable.name(), referencedTable.type());
+                : new TableReference(Optional.empty(), referencedTable.name(), referencedTable.type());
         return super.foreignKeyClause(constraintName, fkColumns, unqualified, referencedColumns, onDelete, onUpdate);
     }
 
@@ -361,8 +371,8 @@ public class SqliteDialect extends AbstractJdbcDialect {
      * form instead (SQLite allows SELECT without FROM).
      */
     @Override
-    public StringBuilder generateInline(java.util.List<String> columnNames, java.util.List<String> columnTypes,
-            java.util.List<String[]> valueList) {
+    public StringBuilder generateInline(List<String> columnNames, List<String> columnTypes,
+            List<String[]> valueList) {
         return generateInlineGeneric(columnNames, columnTypes, valueList, null, false);
     }
 
@@ -428,18 +438,18 @@ public class SqliteDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.PRESERVE;
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
         var local = cachedPaginationGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+        local = new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 if (limit.isEmpty() && offset.isEmpty())
                     return "";
                 StringBuilder sb = new StringBuilder();
@@ -487,7 +497,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator returningGenerator() {
+    public ReturningGenerator returningGenerator() {
         var local = cachedReturningGenerator;
         if (local != null)
             return local;
@@ -496,18 +506,18 @@ public class SqliteDialect extends AbstractJdbcDialect {
             cachedReturningGenerator = local;
             return local;
         }
-        local = new org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator() {
+        local = new ReturningGenerator() {
             @Override
             public boolean supportsReturning() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> returning(java.util.List<String> columns) {
+            public Optional<String> returning(List<String> columns) {
                 if (columns == null || columns.isEmpty())
-                    return java.util.Optional.empty();
+                    return Optional.empty();
                 if (columns.size() == 1 && "*".equals(columns.get(0))) {
-                    return java.util.Optional.of(" RETURNING *");
+                    return Optional.of(" RETURNING *");
                 }
                 StringBuilder sb = new StringBuilder(" RETURNING ");
                 boolean first = true;
@@ -517,7 +527,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
                     sb.append(quoteIdentifier(c));
                     first = false;
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedReturningGenerator = local;
@@ -532,7 +542,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
      * or a UNIQUE constraint. A dialect made without a connection takes such a version.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator mergeGenerator() {
+    public MergeGenerator mergeGenerator() {
         var local = cachedMergeGenerator;
         if (local != null)
             return local;
@@ -541,14 +551,14 @@ public class SqliteDialect extends AbstractJdbcDialect {
             cachedMergeGenerator = local;
             return local;
         }
-        local = new org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator() {
+        local = new MergeGenerator() {
             @Override
             public boolean supportsMerge() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> upsert(UpsertSpec spec, java.util.List<String> values) {
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
                 if (values == null || values.size() != spec.insertColumns().size()) {
                     throw new IllegalArgumentException("values must match insertColumns in length");
                 }
@@ -564,7 +574,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
                 appendQuotedCsv(sb, spec.keyColumns());
                 if (spec.updateColumns().isEmpty()) {
                     // insert-or-ignore: an empty DO UPDATE SET is a syntax error
-                    return java.util.Optional.of(sb.append(") DO NOTHING").toString());
+                    return Optional.of(sb.append(") DO NOTHING").toString());
                 }
                 sb.append(") DO UPDATE SET ");
                 for (int i = 0; i < spec.updateColumns().size(); i++) {
@@ -573,7 +583,7 @@ public class SqliteDialect extends AbstractJdbcDialect {
                     String col = quoteIdentifier(spec.updateColumns().get(i)).toString();
                     sb.append(col).append(" = excluded.").append(col);
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;
@@ -582,14 +592,14 @@ public class SqliteDialect extends AbstractJdbcDialect {
 
     /** SQLite cannot store comments on tables or columns. */
     @Override
-    public java.util.Optional<String> commentOnTable(TableReference table, String comment) {
-        return java.util.Optional.empty();
+    public Optional<String> commentOnTable(TableReference table, String comment) {
+        return Optional.empty();
     }
 
     @Override
-    public java.util.Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
-            org.eclipse.daanse.sql.model.schema.ColumnMetaData currentMeta) {
-        return java.util.Optional.empty();
+    public Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
+            ColumnMetaData currentMeta) {
+        return Optional.empty();
     }
 
     /**

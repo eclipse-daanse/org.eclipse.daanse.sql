@@ -23,9 +23,11 @@ import java.sql.DatabaseMetaData;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.NullsOrder;
 import org.eclipse.daanse.sql.model.sql.SortDirection;
+import org.junit.jupiter.api.Assertions;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,7 +47,7 @@ class H2DialectTest {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("H2");
         when(metaData.getDatabaseProductVersion()).thenReturn("2.2.224");
-        dialect = new H2Dialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+        dialect = new H2Dialect(DialectInitData.fromConnection(connection));
     }
 
     /**
@@ -62,7 +64,7 @@ class H2DialectTest {
     /** H2 divides integers to an integer; the dividend is read as DOUBLE. */
     @Test
     void aQuotientReadsItsDividendAsDouble() {
-        org.junit.jupiter.api.Assertions.assertEquals("CAST(x AS DOUBLE)",
+        Assertions.assertEquals("CAST(x AS DOUBLE)",
                 dialect.functionGenerator().quotientDividend("x").toString());
     }
 

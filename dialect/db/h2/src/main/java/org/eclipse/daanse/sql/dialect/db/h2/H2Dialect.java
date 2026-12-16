@@ -13,10 +13,18 @@
  */
 package org.eclipse.daanse.sql.dialect.db.h2;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
+
 import java.util.List;
 import java.util.Optional;
-
+import java.util.OptionalLong;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
+import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
@@ -27,7 +35,7 @@ import org.slf4j.LoggerFactory;
 
 public class H2Dialect extends AbstractJdbcDialect {
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator cachedPaginationGenerator;
+    private volatile PaginationGenerator cachedPaginationGenerator;
     private static final Logger LOGGER = LoggerFactory.getLogger(H2Dialect.class);
 
     private static final String SUPPORTED_PRODUCT_NAME = "H2";
@@ -50,12 +58,12 @@ public class H2Dialect extends AbstractJdbcDialect {
     @Override
     public Optional<String> generateRegularExpression(String source, String javaRegex) {
         try {
-            java.util.regex.Pattern.compile(javaRegex);
-        } catch (java.util.regex.PatternSyntaxException e) {
+            Pattern.compile(javaRegex);
+        } catch (PatternSyntaxException e) {
             // Not a valid Java regex. Too risky to continue.
             return Optional.empty();
         }
-        javaRegex = org.eclipse.daanse.sql.dialect.db.common.DialectUtil.cleanUnicodeAwareCaseFlag(javaRegex);
+        javaRegex = DialectUtil.cleanUnicodeAwareCaseFlag(javaRegex);
         final StringBuilder sb = new StringBuilder();
         sb.append(source);
         sb.append(" IS NOT NULL AND ");
@@ -76,25 +84,25 @@ public class H2Dialect extends AbstractJdbcDialect {
      * makes it read every row.
      */
     @Override
-    public java.util.Optional<String> analyzeSchema() {
-        return java.util.Optional.of("ANALYZE");
+    public Optional<String> analyzeSchema() {
+        return Optional.of("ANALYZE");
     }
 
     /**
      * {@code ANALYZE TABLE <table>}.
      */
     @Override
-    public java.util.Optional<String> analyzeTable(org.eclipse.daanse.sql.model.schema.TableReference table) {
-        return java.util.Optional.of("ANALYZE TABLE " + qualified(table));
+    public Optional<String> analyzeTable(TableReference table) {
+        return Optional.of("ANALYZE TABLE " + qualified(table));
     }
 
     /** JDBC-free constructor for SQL generation. */
     public H2Dialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public H2Dialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public H2Dialect(DialectInitData init) {
         super(init);
     }
 
@@ -127,9 +135,9 @@ public class H2Dialect extends AbstractJdbcDialect {
      * version.
      */
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         if (!supportsBitAggregation(operation)) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         boolean agg = dialectVersion.isUnknownOrAtLeast(2, 0);
         String function = switch (operation) {
@@ -140,7 +148,7 @@ public class H2Dialect extends AbstractJdbcDialect {
         case NOR -> "BIT_NOR_AGG(";
         case NXOR -> "BIT_XNOR_AGG(";
         };
-        return java.util.Optional.of(function + operand + ")");
+        return Optional.of(function + operand + ")");
     }
 
     @Override
@@ -158,7 +166,7 @@ public class H2Dialect extends AbstractJdbcDialect {
      * is 3.
      */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
         StringBuilder col = new StringBuilder();
         if (tableName != null) {
@@ -167,15 +175,15 @@ public class H2Dialect extends AbstractJdbcDialect {
             quoteIdentifier(col, columnName);
         }
         String k = "GREATEST(1, CAST(CEILING(" + percentile + " * COUNT(" + col + ")) AS INT))";
-        return java.util.Optional.of("(ARRAY_SLICE(ARRAY_AGG(" + col + " ORDER BY " + col + (desc ? " DESC" : "")
+        return Optional.of("(ARRAY_SLICE(ARRAY_AGG(" + col + " ORDER BY " + col + (desc ? " DESC" : "")
                 + ") FILTER (WHERE " + col + " IS NOT NULL), " + k + ", " + k + ") || ARRAY[NULL])[1]");
     }
 
     /** H2's own {@code PERCENTILE_CONT}, which interpolates as the standard does, on every version from 1.4.200 on. */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_CONT", percentile, desc, tableName, columnName)).toString());
     }
 
@@ -188,11 +196,11 @@ public class H2Dialect extends AbstractJdbcDialect {
      * its NULLs, is refused there. A dialect made without a connection takes such a version.
      */
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         if (!dialectVersion.isUnknownOrAtLeast(2, 0) && columns != null
                 && (columns.size() > 1 || columns.stream().anyMatch(c -> c.nullsOrder().isPresent()))) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         StringBuilder buf = new StringBuilder(64);
         buf.append("LISTAGG( ");
@@ -219,7 +227,7 @@ public class H2Dialect extends AbstractJdbcDialect {
             buf.append(buildOrderedColumnsClause(columns));
             buf.append(")");
         }
-        return java.util.Optional.of(buf.toString());
+        return Optional.of(buf.toString());
     }
 
     /**
@@ -228,10 +236,10 @@ public class H2Dialect extends AbstractJdbcDialect {
      * appended: a group with fewer values gives NULL, as the aggregate promises.
      */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
         int index = AggregationGenerator.nthIndex(n);
-        return java.util.Optional.of(buildNthValueOfArray("ARRAY_AGG", operand, ignoreNulls, columns, "(ARRAY_SLICE(",
+        return Optional.of(buildNthValueOfArray("ARRAY_AGG", operand, ignoreNulls, columns, "(ARRAY_SLICE(",
                 ", " + index + ", " + index + ") || ARRAY[NULL])[1]").toString());
     }
 
@@ -272,8 +280,8 @@ public class H2Dialect extends AbstractJdbcDialect {
      * list. Expressions that are not recursive run on every version.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cteGenerator() {
-        return new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator() {
+    public CteGenerator cteGenerator() {
+        return new CteGenerator() {
             @Override
             public boolean supportsRecursiveCte() {
                 return false;
@@ -286,13 +294,13 @@ public class H2Dialect extends AbstractJdbcDialect {
      * refuses {@code LIMIT -1} ("Invalid value -1 for parameter result FETCH").
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
         var local = cachedPaginationGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+        local = new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 if (limit.isEmpty() && offset.isEmpty())
                     return "";
                 StringBuilder sb = new StringBuilder();

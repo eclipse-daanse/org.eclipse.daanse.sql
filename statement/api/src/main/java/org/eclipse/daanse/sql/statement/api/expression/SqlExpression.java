@@ -14,8 +14,10 @@
 package org.eclipse.daanse.sql.statement.api.expression;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.model.type.Datatype;
@@ -117,7 +119,7 @@ public sealed interface SqlExpression {
      *                  renderer's dialect generator; the {@code Expressions}
      *                  factories validate it eagerly)
      */
-    record KnownCall(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction function,
+    record KnownCall(KnownFunction function,
             List<SqlExpression> arguments) implements SqlExpression {
         public KnownCall {
             arguments = List.copyOf(arguments);
@@ -231,7 +233,7 @@ public sealed interface SqlExpression {
      * @param byDialectName the {@code dialect-name -> SQL} variants (must contain
      *                      the live dialect or {@code "generic"})
      */
-    record RawVariant(java.util.Map<String, String> byDialectName) implements SqlExpression {
+    record RawVariant(Map<String, String> byDialectName) implements SqlExpression {
     }
 
     /**
@@ -243,9 +245,9 @@ public sealed interface SqlExpression {
      * @param tree          the expression as a tree, rendered by the dialect; {@code null} when there is none
      * @param byDialectName the {@code dialect-name -> SQL} texts, possibly empty
      */
-    record Portable(SqlExpression tree, java.util.Map<String, String> byDialectName) implements SqlExpression {
+    record Portable(SqlExpression tree, Map<String, String> byDialectName) implements SqlExpression {
         public Portable {
-            byDialectName = java.util.Map.copyOf(byDialectName);
+            byDialectName = Map.copyOf(byDialectName);
         }
     }
 

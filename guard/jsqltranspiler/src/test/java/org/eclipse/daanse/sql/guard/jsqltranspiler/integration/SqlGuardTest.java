@@ -19,9 +19,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
 import org.eclipse.daanse.sql.dialect.db.h2.H2Dialect;
 import org.eclipse.daanse.sql.guard.api.SqlGuard;
 import org.eclipse.daanse.sql.guard.api.SqlGuardFactory;
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -453,8 +456,8 @@ public class SqlGuardTest {
         }
 
         /** The expanded * of a quoted, qualified table must not split the quoted name. */
-        @org.junit.jupiter.params.ParameterizedTest(name = "star over {0}")
-        @org.junit.jupiter.params.provider.ValueSource(strings = { "select * from \"sch\".\"foo\"",
+        @ParameterizedTest(name = "star over {0}")
+        @ValueSource(strings = { "select * from \"sch\".\"foo\"",
                 "select * from sch.foo", "select * from \"foo\"" })
         void testQualifiedStarKeepsQuotedNamesWhole(String sql, @InjectService SqlGuardFactory sqlGuardFactory)
                 throws Exception {
@@ -796,7 +799,7 @@ public class SqlGuardTest {
         }
 
         @ParameterizedTest(name = "unquoted {0} matches the lower-case whitelist")
-        @org.junit.jupiter.params.provider.ValueSource(strings = { "sum", "SUM", "Sum", "sUm" })
+        @ValueSource(strings = { "sum", "SUM", "Sum", "sUm" })
         void testUnquotedFunctionMatchesCaseInsensitively(String fun, @InjectService SqlGuardFactory sqlGuardFactory)
                 throws Exception {
             DatabaseCatalog databaseCatalog = schemaWithOneTable2Col();
@@ -806,7 +809,7 @@ public class SqlGuardTest {
         }
 
         @ParameterizedTest(name = "quoted {0} does not match the whitelist entry sum")
-        @org.junit.jupiter.params.provider.ValueSource(strings = { "\"SUM\"", "\"Sum\"", "\"sum\"" })
+        @ValueSource(strings = { "\"SUM\"", "\"Sum\"", "\"sum\"" })
         void testQuotedFunctionStaysExact(String fun, @InjectService SqlGuardFactory sqlGuardFactory)
                 throws Exception {
             DatabaseCatalog databaseCatalog = schemaWithOneTable2Col();
@@ -816,7 +819,7 @@ public class SqlGuardTest {
         }
 
         @ParameterizedTest(name = "case-insensitivity does not widen the whitelist: {0} blocked")
-        @org.junit.jupiter.params.provider.ValueSource(strings = { "SUMX", "PG_SLEEP", "Summary" })
+        @ValueSource(strings = { "SUMX", "PG_SLEEP", "Summary" })
         void testCaseInsensitiveMatchStaysAnchored(String fun, @InjectService SqlGuardFactory sqlGuardFactory)
                 throws Exception {
             DatabaseCatalog databaseCatalog = schemaWithOneTable2Col();
@@ -1755,34 +1758,34 @@ public class SqlGuardTest {
                     .isInstanceOf(GuardException.class);
         }
 
-        static Stream<org.junit.jupiter.params.provider.Arguments> checkedClauses() {
+        static Stream<Arguments> checkedClauses() {
             return Stream.of(
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo limit 10",
+                    Arguments.of("select id from foo limit 10",
                             "SELECT \"id\" FROM \"sch\".\"foo\" LIMIT 10"),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo limit 10 offset 5",
+                    Arguments.of("select id from foo limit 10 offset 5",
                             "SELECT \"id\" FROM \"sch\".\"foo\" LIMIT 10 OFFSET 5"),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo order by id fetch first 3 rows only",
+                    Arguments.of("select id from foo order by id fetch first 3 rows only",
                             "SELECT \"id\" FROM \"sch\".\"foo\" ORDER BY \"id\" FETCH FIRST 3 ROWS ONLY"),
-                    org.junit.jupiter.params.provider.Arguments.of("select id as k from foo order by k",
+                    Arguments.of("select id as k from foo order by k",
                             "SELECT \"id\" AS k FROM \"sch\".\"foo\" ORDER BY \"K\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo union select id from fooFact order by id",
+                    Arguments.of("select id from foo union select id from fooFact order by id",
                             "SELECT \"id\" FROM \"sch\".\"foo\" UNION SELECT \"id\" FROM \"sch\".\"fooFact\" ORDER BY \"id\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo union select id from fooFact order by 1 limit 2",
+                    Arguments.of("select id from foo union select id from fooFact order by 1 limit 2",
                             "SELECT \"id\" FROM \"sch\".\"foo\" UNION SELECT \"id\" FROM \"sch\".\"fooFact\" ORDER BY 1 LIMIT 2"),
-                    org.junit.jupiter.params.provider.Arguments.of("select name, rank() over (partition by name order by id) from foo",
+                    Arguments.of("select name, rank() over (partition by name order by id) from foo",
                             "SELECT \"name\", rank() OVER (PARTITION BY \"name\" ORDER BY \"id\") FROM \"sch\".\"foo\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select id, rank() over w from foo window w as (order by name)",
+                    Arguments.of("select id, rank() over w from foo window w as (order by name)",
                             // the window is written where it is used, its names quoted
                             "SELECT \"id\", rank() OVER (ORDER BY \"name\") FROM \"sch\".\"foo\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select distinct on (name) name, id from foo order by name, id",
+                    Arguments.of("select distinct on (name) name, id from foo order by name, id",
                             "SELECT DISTINCT ON (\"name\") \"name\", \"id\" FROM \"sch\".\"foo\" ORDER BY \"name\", \"id\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo where exists (select 1 from fooFact where fooFact.id = foo.id)",
+                    Arguments.of("select id from foo where exists (select 1 from fooFact where fooFact.id = foo.id)",
                             "SELECT \"id\" FROM \"sch\".\"foo\" WHERE EXISTS (SELECT 1 FROM \"sch\".\"fooFact\" WHERE \"fooFact\".\"id\" = \"foo\".\"id\")"),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo where exists (select * from fooFact where fooFact.id = foo.id)",
+                    Arguments.of("select id from foo where exists (select * from fooFact where fooFact.id = foo.id)",
                             "SELECT \"id\" FROM \"sch\".\"foo\" WHERE EXISTS (SELECT \"fooFact\".\"id\", \"fooFact\".\"value\" FROM \"sch\".\"fooFact\" WHERE \"fooFact\".\"id\" = \"foo\".\"id\")"),
-                    org.junit.jupiter.params.provider.Arguments.of("with c as (select id from fooFact) select foo.name from foo join c on c.id = foo.id",
+                    Arguments.of("with c as (select id from fooFact) select foo.name from foo join c on c.id = foo.id",
                             "WITH c AS (SELECT \"id\" FROM \"sch\".\"fooFact\") SELECT \"foo\".\"name\" FROM \"sch\".\"foo\" JOIN \"C\" ON \"C\".\"id\" = \"foo\".\"id\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select t.v from (select value as v from fooFact) t limit 1",
+                    Arguments.of("select t.v from (select value as v from fooFact) t limit 1",
                             "SELECT t.\"V\" FROM (SELECT \"value\" AS v FROM \"sch\".\"fooFact\") t LIMIT 1"));
         }
 
@@ -1799,8 +1802,8 @@ public class SqlGuardTest {
     @DisplayName("Canonical Name Tests")
     class CanonicalNameTests {
 
-        @org.junit.jupiter.params.ParameterizedTest(name = "{0} resolves to the database spelling")
-        @org.junit.jupiter.params.provider.ValueSource(strings = { "SELECT * FROM SCH.FOO", "select * from Foo",
+        @ParameterizedTest(name = "{0} resolves to the database spelling")
+        @ValueSource(strings = { "SELECT * FROM SCH.FOO", "select * from Foo",
                 "select * from \"sch\".\"foo\"", "select * from SCH.\"foo\"", "select * from \"sch\".foo",
                 "select * from `sch`.`foo`" })
         void testAnySpellingResolvesToTheDatabaseName(String sql, @InjectService SqlGuardFactory sqlGuardFactory)
@@ -1840,7 +1843,7 @@ public class SqlGuardTest {
             assertThat(upper.guard("SELECT id FROM Foo")).isEqualTo("SELECT \"ID\" FROM \"sch\".\"FOO\"");
 
             SqlGuard lower = sqlGuardFactory.create("", SCH, schemaWithCaseTwins(), List.of(),
-                    folding(org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.LOWER));
+                    folding(IdentifierCaseFolding.LOWER));
             assertThat(lower.guard("SELECT ID FROM FOO")).isEqualTo("SELECT \"id\" FROM \"sch\".\"foo\"");
             assertThat(lower.guard("SELECT ID FROM Foo")).isEqualTo("SELECT \"id\" FROM \"sch\".\"foo\"");
             assertThat(lower.guard("SELECT \"ID\" FROM \"FOO\"")).isEqualTo("SELECT \"ID\" FROM \"sch\".\"FOO\"");
@@ -1850,7 +1853,7 @@ public class SqlGuardTest {
         @Test
         void testTwinsWithoutFoldingAreAmbiguous(@InjectService SqlGuardFactory sqlGuardFactory) throws Exception {
             SqlGuard guard = sqlGuardFactory.create("", SCH, schemaWithCaseTwins(), List.of(),
-                    folding(org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE));
+                    folding(IdentifierCaseFolding.PRESERVE));
             assertThat(guard.guard("SELECT id FROM foo")).isEqualTo("SELECT \"id\" FROM \"sch\".\"foo\"");
             assertThat(guard.guard("SELECT ID FROM FOO")).isEqualTo("SELECT \"ID\" FROM \"sch\".\"FOO\"");
             assertThatThrownBy(() -> guard.guard("SELECT id FROM Foo"))
@@ -1872,21 +1875,21 @@ public class SqlGuardTest {
             assertThatThrownBy(() -> guard.guard(sql)).isInstanceOf(UnresolvableObjectsGuardException.class);
         }
 
-        static Stream<org.junit.jupiter.params.provider.Arguments> quotedExactly() {
+        static Stream<Arguments> quotedExactly() {
             return Stream.of(
-                    org.junit.jupiter.params.provider.Arguments.of("select * from \"FOO\"",
+                    Arguments.of("select * from \"FOO\"",
                             "SELECT \"FOO\".\"ID\", \"FOO\".\"NAME\" FROM \"SCH\".\"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select \"ID\" from \"SCH\".foo",
+                    Arguments.of("select \"ID\" from \"SCH\".foo",
                             "SELECT \"ID\" FROM \"SCH\".\"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select \"FOO\".id from foo",
+                    Arguments.of("select \"FOO\".id from foo",
                             "SELECT \"FOO\".\"ID\" FROM \"SCH\".\"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select `FOO`.`ID` from `FOO`",
+                    Arguments.of("select `FOO`.`ID` from `FOO`",
                             "SELECT \"FOO\".\"ID\" FROM \"SCH\".\"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select \"Mixed\".\"Id\" from \"Mixed\"",
+                    Arguments.of("select \"Mixed\".\"Id\" from \"Mixed\"",
                             "SELECT \"Mixed\".\"Id\" FROM \"SCH\".\"Mixed\""),
-                    org.junit.jupiter.params.provider.Arguments.of("with c as (select id from foo) select * from \"C\"",
+                    Arguments.of("with c as (select id from foo) select * from \"C\"",
                             "WITH c AS (SELECT \"ID\" FROM \"SCH\".\"FOO\") SELECT \"C\".\"ID\" FROM \"C\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select t.\"K\" from (select id as k from foo) t",
+                    Arguments.of("select t.\"K\" from (select id as k from foo) t",
                             "SELECT t.\"K\" FROM (SELECT \"ID\" AS k FROM \"SCH\".\"FOO\") t"));
         }
 
@@ -1912,17 +1915,17 @@ public class SqlGuardTest {
                     .isInstanceOf(UnresolvableObjectsGuardException.class);
 
             SqlGuard lower = sqlGuardFactory.create("", SCH, schemaWithTwoTableTwoCol(), List.of(),
-                    folding(org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.LOWER));
+                    folding(IdentifierCaseFolding.LOWER));
             assertThat(lower.guard("select id as salary from foo order by \"salary\""))
                     .isEqualTo("SELECT \"id\" AS salary FROM \"sch\".\"foo\" ORDER BY \"salary\"");
             assertThatThrownBy(() -> lower.guard("select id as salary from foo order by \"SALARY\""))
                     .isInstanceOf(UnresolvableObjectsGuardException.class);
         }
 
-        private Dialect folding(org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding folding) {
+        private Dialect folding(IdentifierCaseFolding folding) {
             return new H2Dialect() {
                 @Override
-                public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
+                public IdentifierCaseFolding caseFolding() {
                     return folding;
                 }
             };
@@ -1941,46 +1944,46 @@ public class SqlGuardTest {
          * written with its catalog spelling, in subqueries, set operations, derived tables
          * and CTEs too. Each expected statement was run on H2.
          */
-        static Stream<org.junit.jupiter.params.provider.Arguments> upperCaseDatabase() {
+        static Stream<Arguments> upperCaseDatabase() {
             return Stream.of(
-                    org.junit.jupiter.params.provider.Arguments.of("select * from foo",
+                    Arguments.of("select * from foo",
                             "SELECT \"FOO\".\"ID\", \"FOO\".\"NAME\" FROM \"SCH\".\"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select f.id from foo f",
+                    Arguments.of("select f.id from foo f",
                             "SELECT f.\"ID\" FROM \"SCH\".\"FOO\" AS f"),
-                    org.junit.jupiter.params.provider.Arguments.of("select sum(val) as val from fact group by foo_id order by val",
+                    Arguments.of("select sum(val) as val from fact group by foo_id order by val",
                             "SELECT sum(\"VAL\") AS val FROM \"SCH\".\"FACT\" GROUP BY \"FOO_ID\" ORDER BY \"VAL\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select * from foo join fact using (id)",
+                    Arguments.of("select * from foo join fact using (id)",
                             "SELECT \"FOO\".\"ID\", \"FOO\".\"NAME\", \"FACT\".\"ID\", \"FACT\".\"FOO_ID\", \"FACT\".\"VAL\" FROM \"SCH\".\"FOO\" JOIN \"SCH\".\"FACT\" USING (\"ID\")"),
-                    org.junit.jupiter.params.provider.Arguments.of("select id from foo union select id from fact",
+                    Arguments.of("select id from foo union select id from fact",
                             "SELECT \"ID\" FROM \"SCH\".\"FOO\" UNION SELECT \"ID\" FROM \"SCH\".\"FACT\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select name from foo where exists (select 1 from fact where fact.foo_id = foo.id)",
+                    Arguments.of("select name from foo where exists (select 1 from fact where fact.foo_id = foo.id)",
                             "SELECT \"NAME\" FROM \"SCH\".\"FOO\" WHERE EXISTS (SELECT 1 FROM \"SCH\".\"FACT\" WHERE \"FACT\".\"FOO_ID\" = \"FOO\".\"ID\")"),
-                    org.junit.jupiter.params.provider.Arguments.of("select t.name from (select id, name from foo) t",
+                    Arguments.of("select t.name from (select id, name from foo) t",
                             "SELECT t.\"NAME\" FROM (SELECT \"ID\", \"NAME\" FROM \"SCH\".\"FOO\") t"),
-                    org.junit.jupiter.params.provider.Arguments.of("select t.k from (select id as k from foo) t",
+                    Arguments.of("select t.k from (select id as k from foo) t",
                             "SELECT t.\"K\" FROM (SELECT \"ID\" AS k FROM \"SCH\".\"FOO\") t"),
-                    org.junit.jupiter.params.provider.Arguments.of("select t.k from (select id as \"k\" from foo) t",
+                    Arguments.of("select t.k from (select id as \"k\" from foo) t",
                             "SELECT t.\"k\" FROM (SELECT \"ID\" AS \"k\" FROM \"SCH\".\"FOO\") t"),
-                    org.junit.jupiter.params.provider.Arguments.of("select a.id from foo a where a.id in (select a.foo_id from fact a)",
+                    Arguments.of("select a.id from foo a where a.id in (select a.foo_id from fact a)",
                             "SELECT a.\"ID\" FROM \"SCH\".\"FOO\" AS a WHERE a.\"ID\" IN (SELECT a.\"FOO_ID\" FROM \"SCH\".\"FACT\" AS a)"),
-                    org.junit.jupiter.params.provider.Arguments.of("with c as (select id, name from foo) select name from c",
+                    Arguments.of("with c as (select id, name from foo) select name from c",
                             "WITH c AS (SELECT \"ID\", \"NAME\" FROM \"SCH\".\"FOO\") SELECT \"NAME\" FROM \"C\""),
-                    org.junit.jupiter.params.provider.Arguments.of("with foo as (select foo_id as id from fact) select foo.id from foo",
+                    Arguments.of("with foo as (select foo_id as id from fact) select foo.id from foo",
                             "WITH foo AS (SELECT \"FOO_ID\" AS id FROM \"SCH\".\"FACT\") SELECT \"FOO\".\"ID\" FROM \"FOO\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select o.extra from other.foo o join sch.foo s on o.id = s.id",
+                    Arguments.of("select o.extra from other.foo o join sch.foo s on o.id = s.id",
                             "SELECT o.\"EXTRA\" FROM \"OTHER\".\"FOO\" AS o JOIN \"SCH\".\"FOO\" AS s ON o.\"ID\" = s.\"ID\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select mixed.id, MIXED.VAL from mixed",
+                    Arguments.of("select mixed.id, MIXED.VAL from mixed",
                             "SELECT \"Mixed\".\"Id\", \"Mixed\".\"Val\" FROM \"SCH\".\"Mixed\""),
-                    org.junit.jupiter.params.provider.Arguments.of(
+                    Arguments.of(
                             "select foo_id as k, sum(val) as total from fact group by foo_id order by total desc, k",
                             "SELECT \"FOO_ID\" AS k, sum(\"VAL\") AS total FROM \"SCH\".\"FACT\" GROUP BY \"FOO_ID\" ORDER BY \"TOTAL\" DESC, \"K\""),
-                    org.junit.jupiter.params.provider.Arguments.of(
+                    Arguments.of(
                             "select t.k from (select id as k from foo order by k) t",
                             "SELECT t.\"K\" FROM (SELECT \"ID\" AS k FROM \"SCH\".\"FOO\" ORDER BY \"K\") t"),
-                    org.junit.jupiter.params.provider.Arguments.of(
+                    Arguments.of(
                             "select name as id from foo order by id, name",
                             "SELECT \"NAME\" AS id FROM \"SCH\".\"FOO\" ORDER BY \"ID\", \"NAME\""),
-                    org.junit.jupiter.params.provider.Arguments.of("select `FOO`.id from FOO",
+                    Arguments.of("select `FOO`.id from FOO",
                             "SELECT \"FOO\".\"ID\" FROM \"SCH\".\"FOO\""));
         }
 
@@ -1997,8 +2000,8 @@ public class SqlGuardTest {
                 throws Exception {
             Dialect lowerFolding = new H2Dialect() {
                 @Override
-                public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-                    return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.LOWER;
+                public IdentifierCaseFolding caseFolding() {
+                    return IdentifierCaseFolding.LOWER;
                 }
             };
             SqlGuard guard = sqlGuardFactory.create("", SCH, schemaWithTwoTableTwoCol(), List.of(), lowerFolding);
@@ -2035,7 +2038,7 @@ public class SqlGuardTest {
         }
 
         private DatabaseTable table(String name, String... columnNames) {
-            List<DatabaseColumn> columns = new java.util.ArrayList<>();
+            List<DatabaseColumn> columns = new ArrayList<>();
             for (String columnName : columnNames) {
                 DatabaseColumn column = mock(DatabaseColumn.class);
                 when(column.getName()).thenReturn(columnName);

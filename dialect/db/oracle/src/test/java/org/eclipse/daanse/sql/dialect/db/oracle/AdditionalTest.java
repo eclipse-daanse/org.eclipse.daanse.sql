@@ -29,6 +29,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +48,7 @@ class AdditionalTest {
         when(resultSet.getScale(1)).thenReturn(0);
 
         Dialect oracleDialect = new OracleDialect(
-                org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+                DialectInitData.fromConnection(connection));
 
         assertSame(BestFitColumnType.INT, oracleDialect.getType(resultSet, 0),
                 "Oracle dialect NUMERIC type with 0 precision, 0 scale should map "

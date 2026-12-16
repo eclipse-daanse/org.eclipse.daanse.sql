@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.ToIntFunction;
 
 import javax.sql.DataSource;
@@ -37,10 +38,13 @@ import org.eclipse.daanse.sql.jdbc.api.JdbcTypeCodes;
 import org.eclipse.daanse.sql.jdbc.api.schema.BestRowIdentifier;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.PseudoColumn;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SuperTable;
 import org.eclipse.daanse.sql.jdbc.api.schema.SuperType;
+import org.eclipse.daanse.sql.jdbc.api.schema.Synonym;
 import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.jdbc.api.schema.UniqueConstraint;
@@ -70,6 +74,8 @@ import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.MaterializedView;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
@@ -347,7 +353,7 @@ public class DatabaseServiceImpl implements DatabaseService {
                 eachSchema(steps, reach, everySchema, s -> provider.getAllSequences(connection, null, s));
         steps.done(Source.PROVIDER, sequences.size(), everySchema.size());
         steps.begin("synonyms");
-        List<org.eclipse.daanse.sql.jdbc.api.schema.Synonym> synonyms =
+        List<Synonym> synonyms =
                 eachSchema(steps, reach, tableSchemas, s -> provider.getAllSynonyms(connection, null, s));
         steps.done(Source.PROVIDER, synonyms.size(), tableSchemas.size());
         steps.begin("check constraints");
@@ -379,7 +385,7 @@ public class DatabaseServiceImpl implements DatabaseService {
                 eachSchema(steps, reach, tableSchemas, s -> provider.getAllMaterializedViews(connection, null, s));
         steps.done(Source.PROVIDER, materializedViews.size(), tableSchemas.size());
         steps.begin("partitions");
-        List<org.eclipse.daanse.sql.jdbc.api.schema.Partition> partitions =
+        List<Partition> partitions =
                 eachSchema(steps, reach, tableSchemas, s -> provider.getAllPartitions(connection, null, s));
         steps.done(Source.PROVIDER, partitions.size(), tableSchemas.size());
 
@@ -410,14 +416,14 @@ public class DatabaseServiceImpl implements DatabaseService {
 
         // Privileges — only via dialect providers; the plain-JDBC path stays without them.
         steps.begin("table privileges");
-        Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege>> providerTablePrivileges =
+        Optional<List<TablePrivilege>> providerTablePrivileges =
                 eachSchemaIfSupported(steps, reach, tableSchemas,
                         s -> provider.getAllTablePrivileges(connection, null, s, null));
-        List<org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege> tablePrivileges =
+        List<TablePrivilege> tablePrivileges =
                 providerTablePrivileges.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerTablePrivileges), tablePrivileges.size(), tableSchemas.size());
         steps.begin("column privileges");
-        List<org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege> columnPrivileges = new ArrayList<>();
+        List<ColumnPrivilege> columnPrivileges = new ArrayList<>();
         // A provider that reads column privileges and fails for a table says so at DEBUG; one that
         // does not read them gives none for every table.
         boolean byProvider = false;
@@ -425,7 +431,7 @@ public class DatabaseServiceImpl implements DatabaseService {
         for (TableDefinition td : tables) {
             String tpSchema = td.table().schema().map(SchemaReference::name).orElse(null);
             steps.table(td.table(), tables.size());
-            Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege>> ofTable =
+            Optional<List<ColumnPrivilege>> ofTable =
                     provider.getColumnPrivileges(connection, null, tpSchema, td.table().name(), null);
             if (ofTable.isPresent()) {
                 byProvider = true;
@@ -442,24 +448,24 @@ public class DatabaseServiceImpl implements DatabaseService {
                 tableSchemas.size());
 
         steps.begin("routine privileges");
-        Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> providerObjectPrivileges =
+        Optional<List<ObjectPrivilege>> providerObjectPrivileges =
                 eachSchemaIfSupported(steps, reach, tableSchemas,
                         s -> provider.getAllObjectPrivileges(connection, null, s));
-        List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> objectPrivileges =
+        List<ObjectPrivilege> objectPrivileges =
                 providerObjectPrivileges.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerObjectPrivileges), objectPrivileges.size(), tableSchemas.size());
 
         steps.begin("role memberships");
-        Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> providerMemberships =
+        Optional<List<RoleMembership>> providerMemberships =
                 provider.getAllRoleMemberships(connection);
-        List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> roleMemberships =
+        List<RoleMembership> roleMemberships =
                 providerMemberships.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerMemberships), roleMemberships.size());
 
         steps.begin("users and roles");
-        Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> providerPrincipals =
+        Optional<List<DatabasePrincipal>> providerPrincipals =
                 provider.getAllPrincipals(connection);
-        List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> principals =
+        List<DatabasePrincipal> principals =
                 providerPrincipals.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerPrincipals), principals.size());
 
@@ -1068,8 +1074,8 @@ public class DatabaseServiceImpl implements DatabaseService {
         steps.done(Source.JDBC, columns.size());
 
         steps.begin("primary keys and foreign key columns");
-        List<ImportedKey> importedKeys = new ArrayList<ImportedKey>();
-        List<PrimaryKey> primaryKeys = new ArrayList<PrimaryKey>();
+        List<ImportedKey> importedKeys = new ArrayList<>();
+        List<PrimaryKey> primaryKeys = new ArrayList<>();
         for (TableDefinition tableDefinition : tables) {
             steps.table(tableDefinition.table(), tables.size());
             List<ImportedKey> iks = getImportedKeys(databaseMetaData, tableDefinition.table());
@@ -1593,7 +1599,7 @@ public class DatabaseServiceImpl implements DatabaseService {
         try (ResultSet rs = databaseMetaData.getPrimaryKeys(catalog, schema, table.name())) {
             // Results are ordered by COLUMN_NAME, but we need to order by KEY_SEQ
             // So we collect all columns first
-            java.util.TreeMap<Integer, ColumnReference> orderedColumns = new java.util.TreeMap<>();
+            TreeMap<Integer, ColumnReference> orderedColumns = new TreeMap<>();
 
             while (rs.next()) {
                 final String columnName = rs.getString("COLUMN_NAME");

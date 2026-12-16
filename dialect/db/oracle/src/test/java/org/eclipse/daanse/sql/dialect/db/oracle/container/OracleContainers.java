@@ -12,6 +12,7 @@ package org.eclipse.daanse.sql.dialect.db.oracle.container;
 import java.time.Duration;
 
 import org.testcontainers.containers.JdbcDatabaseContainer;
+import org.testcontainers.oracle.OracleContainer;
 
 /**
  * A container of an Oracle image: Oracle XE (11, 18, 21) and Oracle Free (23) are served by two Testcontainers modules.
@@ -26,7 +27,7 @@ final class OracleContainers {
     @SuppressWarnings("resource")
     static JdbcDatabaseContainer<?> of(String image) {
         if (image.contains("oracle-free")) {
-            return new org.testcontainers.oracle.OracleContainer(image).withStartupTimeout(Duration.ofMinutes(5));
+            return new OracleContainer(image).withStartupTimeout(Duration.ofMinutes(5));
         }
         org.testcontainers.containers.OracleContainer xe = new org.testcontainers.containers.OracleContainer(image)
                 .withUsername("rt").withPassword("rt");

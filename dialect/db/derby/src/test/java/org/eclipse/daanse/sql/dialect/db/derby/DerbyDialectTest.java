@@ -21,7 +21,15 @@ import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.OptionalInt;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.model.type.Datatype;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -31,14 +39,14 @@ class DerbyDialectTest {
     @Test
     void aNumberAsTextGoesThroughChar() {
         assertEquals("TRIM(CHAR(x))", new DerbyDialect().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.TO_TEXT, java.util.List.of("x")).toString());
+                KnownFunction.TO_TEXT, List.of("x")).toString());
     }
 
     /** Derby has no RPAD: the text and spaces, cut to the length. */
     @Test
     void aTextIsPaddedWithSpacesAndCut() {
         assertEquals("SUBSTR(x || '    ', 1, 4)", new DerbyDialect().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.PAD_RIGHT, java.util.List.of("x", "4"))
+                KnownFunction.PAD_RIGHT, List.of("x", "4"))
                 .toString());
     }
 
@@ -46,9 +54,9 @@ class DerbyDialectTest {
     @Test
     void aBinaryColumnIsBitDataOrABlob() {
         DerbyDialect derby = new DerbyDialect();
-        assertEquals("VARCHAR (100) FOR BIT DATA", derby.binaryTypeName(java.util.OptionalInt.of(100)));
-        assertEquals("BLOB", derby.binaryTypeName(java.util.OptionalInt.empty()));
-        assertEquals("BLOB", derby.binaryTypeName(java.util.OptionalInt.of(100_000)));
+        assertEquals("VARCHAR (100) FOR BIT DATA", derby.binaryTypeName(OptionalInt.of(100)));
+        assertEquals("BLOB", derby.binaryTypeName(OptionalInt.empty()));
+        assertEquals("BLOB", derby.binaryTypeName(OptionalInt.of(100_000)));
     }
 
     /** Derby sums an INTEGER column as an INTEGER: the engine widens the operand to BIGINT. */
@@ -56,8 +64,8 @@ class DerbyDialectTest {
     void aSumKeepsTheTypeOfItsOperand() {
         assertTrue(new DerbyDialect().sumKeepsTheTypeOfItsOperand());
         assertEquals("CAST(x AS BIGINT)", new DerbyDialect().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.TO_WIDE_INTEGER,
-                java.util.List.of("x")).toString());
+                KnownFunction.TO_WIDE_INTEGER,
+                List.of("x")).toString());
     }
 
     /**
@@ -67,9 +75,9 @@ class DerbyDialectTest {
     @Test
     void aPartOfADateIsTakenByDerbysOwnFunction() {
         assertEquals("MONTH(d)", new DerbyDialect().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.MONTH, java.util.List.of("d")).toString());
+                KnownFunction.MONTH, List.of("d")).toString());
         assertEquals("YEAR(d)", new DerbyDialect().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.YEAR, java.util.List.of("d")).toString());
+                KnownFunction.YEAR, List.of("d")).toString());
     }
 
     /**
@@ -79,12 +87,12 @@ class DerbyDialectTest {
     @Test
     void aNullOfAKnownTypeIsSpelledTyped() {
         StringBuilder integer = new StringBuilder();
-        new DerbyDialect().quote(integer, null, org.eclipse.daanse.sql.model.type.Datatype.INTEGER);
+        new DerbyDialect().quote(integer, null, Datatype.INTEGER);
         assertEquals("CAST(NULL AS INTEGER)", integer.toString());
         // a text null stays untyped: VARCHAR is also the type of a null nothing better is known of (a CASE branch)
         StringBuilder text = new StringBuilder();
-        new DerbyDialect().quote(text, null, org.eclipse.daanse.sql.model.type.Datatype.VARCHAR);
-        assertEquals("null", text.toString().toLowerCase(java.util.Locale.ROOT));
+        new DerbyDialect().quote(text, null, Datatype.VARCHAR);
+        assertEquals("null", text.toString().toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -110,7 +118,7 @@ class DerbyDialectTest {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("Apache Derby");
         when(metaData.getDatabaseProductVersion()).thenReturn("10.15.2.0");
-        dialect = new DerbyDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+        dialect = new DerbyDialect(DialectInitData.fromConnection(connection));
     }
 
     /** A truth value is stored as SMALLINT, so its literal is 1 or 0: Derby does not compare SMALLINT with BOOLEAN. */
@@ -119,28 +127,28 @@ class DerbyDialectTest {
         for (String[] pair : new String[][] { { "true", "1" }, { "FALSE", "0" }, { "1", "1" }, { "0", "0" } }) {
             StringBuilder buf = new StringBuilder();
             dialect.quoteBooleanLiteral(buf, pair[0]);
-            org.junit.jupiter.api.Assertions.assertEquals(pair[1], buf.toString(), pair[0]);
+            Assertions.assertEquals(pair[1], buf.toString(), pair[0]);
         }
     }
 
     /** Derby cuts a quotient's scale; the dividend is read as DOUBLE. */
     @Test
     void aDivisionReadsItsDividendAsDouble() {
-        org.junit.jupiter.api.Assertions.assertEquals("CAST(x AS DOUBLE)",
+        Assertions.assertEquals("CAST(x AS DOUBLE)",
                 dialect.functionGenerator().quotientDividend("x").toString());
     }
 
     /** AVG over an INTEGER column is an integer in Derby; the operand is read as DOUBLE. */
     @Test
     void anAverageReadsItsOperandAsDouble() {
-        org.junit.jupiter.api.Assertions.assertEquals("CAST(x AS DOUBLE)",
+        Assertions.assertEquals("CAST(x AS DOUBLE)",
                 dialect.aggregationGenerator().averageOperand("x").toString());
     }
 
     /** Derby deadlocks on DDL run at once; a loader writes one statement at a time. */
     @Test
     void loadingIsOneWriterAtATime() {
-        org.junit.jupiter.api.Assertions.assertFalse(dialect.supportsParallelLoading());
+        Assertions.assertFalse(dialect.supportsParallelLoading());
     }
 
     @Test
@@ -172,7 +180,7 @@ class DerbyDialectTest {
     @Test
     void testQuoteDateLiteral() {
         StringBuilder buf = new StringBuilder();
-        dialect.quoteDateLiteral(buf, java.sql.Date.valueOf("2024-01-15"));
+        dialect.quoteDateLiteral(buf, Date.valueOf("2024-01-15"));
         assertEquals("DATE('2024-01-15')", buf.toString());
     }
 

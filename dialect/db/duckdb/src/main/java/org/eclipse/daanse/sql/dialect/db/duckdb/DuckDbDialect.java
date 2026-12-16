@@ -12,18 +12,29 @@
 */
 package org.eclipse.daanse.sql.dialect.db.duckdb;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
+
+import java.nio.file.Path;
+import java.sql.JDBCType;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
@@ -82,8 +93,8 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * declares {@code nvarchar(max)} and {@code xml} as national large objects, its images as binary ones).
      */
     @Override
-    public String nativeType(org.eclipse.daanse.sql.model.schema.ColumnMetaData meta) {
-        java.sql.JDBCType type = meta.dataType();
+    public String nativeType(ColumnMetaData meta) {
+        JDBCType type = meta.dataType();
         if (type == null) {
             return super.nativeType(meta);
         }
@@ -94,15 +105,15 @@ public class DuckDbDialect extends AbstractJdbcDialect {
         };
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator cachedPaginationGenerator;
+    private volatile PaginationGenerator cachedPaginationGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public DuckDbDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public DuckDbDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public DuckDbDialect(DialectInitData init) {
         super(init);
     }
 
@@ -158,8 +169,8 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * case they were created with — no automatic folding.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.PRESERVE;
     }
 
     /**
@@ -296,13 +307,13 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * is not assumed to be supported.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
         var local = cachedPaginationGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+        local = new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 StringBuilder sb = new StringBuilder();
                 limit.ifPresent(l -> {
                     if (l < 0)
@@ -350,8 +361,8 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * and turn every column into VARCHAR.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator bulkLoadGenerator() {
-        return new org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator() {
+    public BulkLoadGenerator bulkLoadGenerator() {
+        return new BulkLoadGenerator() {
 
             @Override
             public boolean supportsBulkLoad() {
@@ -359,13 +370,13 @@ public class DuckDbDialect extends AbstractJdbcDialect {
             }
 
             @Override
-            public java.util.Optional<String> loadFromDelimitedFile(
-                    org.eclipse.daanse.sql.model.schema.TableReference target, java.util.List<String> columns,
-                    java.nio.file.Path csvFile, char delimiter, int skipLines, String nullLiteral) {
+            public Optional<String> loadFromDelimitedFile(
+                    TableReference target, List<String> columns,
+                    Path csvFile, char delimiter, int skipLines, String nullLiteral) {
                 String quotedColumns = columns.stream().map(DuckDbDialect.this::quoteIdentifier)
-                        .collect(java.util.stream.Collectors.joining(", "));
+                        .collect(Collectors.joining(", "));
                 String file = csvFile.toAbsolutePath().toString().replace("'", "''");
-                return java.util.Optional.of("INSERT INTO " + qualified(target) + " (" + quotedColumns
+                return Optional.of("INSERT INTO " + qualified(target) + " (" + quotedColumns
                         + ") SELECT * FROM read_csv('" + file + "', header=false, skip=" + skipLines + ", delim='"
                         + (delimiter == '\'' ? "''" : String.valueOf(delimiter)) + "', nullstr='"
                         + nullLiteral.replace("'", "''") + "')");
@@ -380,7 +391,7 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * another column. A quote in the separator is doubled.
      */
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         boolean ordered = columns != null && !columns.isEmpty();
         StringBuilder buf = new StringBuilder(64);
@@ -396,7 +407,7 @@ public class DuckDbDialect extends AbstractJdbcDialect {
             buf.append(" ORDER BY ").append(buildOrderedColumnsClause(columns));
         }
         buf.append(")");
-        return java.util.Optional.of(buf.toString());
+        return Optional.of(buf.toString());
     }
 
     /** Whether every order column is the operand, as a name, a quoted name or a quoted name of its table. */
@@ -409,7 +420,7 @@ public class DuckDbDialect extends AbstractJdbcDialect {
 
 
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         StringBuilder buf = new StringBuilder(64);
         StringBuilder result = switch (operation) {
         case AND -> buf.append("bit_and(").append(operand).append(")");
@@ -419,7 +430,7 @@ public class DuckDbDialect extends AbstractJdbcDialect {
         case NOR -> buf.append("~(bit_or(").append(operand).append("))");
         case NXOR -> buf.append("~(bit_xor(").append(operand).append("))");
         };
-        return java.util.Optional.of(result.toString());
+        return Optional.of(result.toString());
     }
 
     @Override
@@ -432,25 +443,25 @@ public class DuckDbDialect extends AbstractJdbcDialect {
      * {@code quantile_disc(col, p)} takes no order, so a descending percentile came out ascending.
      */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional
+        return Optional
                 .of(buildPercentileFunction("PERCENTILE_DISC", percentile, desc, tableName, columnName).toString());
     }
 
     /** {@code PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY col [DESC])}, as {@link #generatePercentileDisc}. */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional
+        return Optional
                 .of(buildPercentileFunction("PERCENTILE_CONT", percentile, desc, tableName, columnName).toString());
     }
 
     /** The n-th value of the group's rows in their order: an ordered list, its n-th element (V-82). */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.of(buildNthValueOfArray("list", operand, ignoreNulls, columns, "list_extract(",
+        return Optional.of(buildNthValueOfArray("list", operand, ignoreNulls, columns, "list_extract(",
                 ", " + AggregationGenerator.nthIndex(n) + ")").toString());
     }
 
@@ -495,8 +506,8 @@ public class DuckDbDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public StringBuilder generateKnownFunction(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction function,
-            java.util.List<? extends CharSequence> arguments) {
+    public StringBuilder generateKnownFunction(KnownFunction function,
+            List<? extends CharSequence> arguments) {
         return switch (function) {
         case MONTH_NAME -> {
             if (arguments.size() != 1) {

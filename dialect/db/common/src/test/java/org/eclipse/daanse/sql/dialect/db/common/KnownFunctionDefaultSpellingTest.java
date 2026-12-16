@@ -15,9 +15,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.generator.FunctionGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -26,7 +26,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class KnownFunctionDefaultSpellingTest {
 
     private final FunctionGenerator generator = new AbstractJdbcDialect(
-            org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults()) {
+            DialectInitData.ansiDefaults()) {
 
         @Override
         public String name() {

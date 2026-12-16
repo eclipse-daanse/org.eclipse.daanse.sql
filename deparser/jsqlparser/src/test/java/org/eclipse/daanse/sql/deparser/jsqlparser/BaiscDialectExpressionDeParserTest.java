@@ -16,6 +16,11 @@ package org.eclipse.daanse.sql.deparser.jsqlparser;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+
+import java.sql.Date;
+import java.sql.Time;
+import java.sql.Timestamp;
+
 import org.junit.jupiter.api.Test;
 
 import net.sf.jsqlparser.expression.DateValue;
@@ -128,7 +133,7 @@ class BaiscDialectExpressionDeParserTest {
         BasicDialectExpressionDeParser deparser = new BasicDialectExpressionDeParser(dialect);
 
         // Use java.sql.Date directly to avoid parsing issues
-        DateValue dateValue = new DateValue(java.sql.Date.valueOf("2023-12-15"));
+        DateValue dateValue = new DateValue(Date.valueOf("2023-12-15"));
         deparser.visit(dateValue, null);
 
         assertThat(deparser.getBuilder().toString()).isEqualTo("DATE '2023-12-15'");
@@ -140,7 +145,7 @@ class BaiscDialectExpressionDeParserTest {
         BasicDialectExpressionDeParser deparser = new BasicDialectExpressionDeParser(dialect);
 
         // Use withValue to set java.sql.Time directly to avoid timezone issues
-        TimeValue timeValue = new TimeValue().withValue(java.sql.Time.valueOf("14:30:00"));
+        TimeValue timeValue = new TimeValue().withValue(Time.valueOf("14:30:00"));
         deparser.visit(timeValue, null);
 
         // The output depends on timezone; just verify it contains TIME keyword and
@@ -155,7 +160,7 @@ class BaiscDialectExpressionDeParserTest {
         BasicDialectExpressionDeParser deparser = new BasicDialectExpressionDeParser(dialect);
 
         // Use withValue to set java.sql.Timestamp directly
-        TimestampValue tsValue = new TimestampValue().withValue(java.sql.Timestamp.valueOf("2023-12-15 14:30:00"));
+        TimestampValue tsValue = new TimestampValue().withValue(Timestamp.valueOf("2023-12-15 14:30:00"));
         deparser.visit(tsValue, null);
 
         assertThat(deparser.getBuilder().toString()).startsWith("TIMESTAMP '");
@@ -167,7 +172,7 @@ class BaiscDialectExpressionDeParserTest {
         Dialect dialect = MockDialectHelper.createSqlServerDialect();
         BasicDialectExpressionDeParser deparser = new BasicDialectExpressionDeParser(dialect);
 
-        DateValue dateValue = new DateValue(java.sql.Date.valueOf("2023-12-15"));
+        DateValue dateValue = new DateValue(Date.valueOf("2023-12-15"));
         deparser.visit(dateValue, null);
 
         assertThat(deparser.getBuilder().toString()).isEqualTo("CONVERT(DATE, '2023-12-15')");

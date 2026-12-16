@@ -10,6 +10,9 @@
 package org.eclipse.daanse.sql.dialect.db.common;
 
 import java.sql.Connection;
+import java.sql.SQLException;
+
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 
 public class AnsiDialect extends AbstractJdbcDialect {
 
@@ -25,19 +28,19 @@ public class AnsiDialect extends AbstractJdbcDialect {
 
     /** JDBC-free constructor — uses ANSI double-quote and SQL-99 defaults. */
     public AnsiDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot. Preferred path. */
-    public AnsiDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public AnsiDialect(DialectInitData init) {
         super(init);
     }
 
-    private static org.eclipse.daanse.sql.dialect.api.DialectInitData initDataFor(Connection c) {
+    private static DialectInitData initDataFor(Connection c) {
         try {
-            return org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(c);
-        } catch (java.sql.SQLException e) {
-            return org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults();
+            return DialectInitData.fromConnection(c);
+        } catch (SQLException e) {
+            return DialectInitData.ansiDefaults();
         }
     }
 

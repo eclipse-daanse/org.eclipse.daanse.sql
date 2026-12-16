@@ -16,6 +16,7 @@ import static org.eclipse.daanse.sql.dialect.db.testsupport.RoundTripAssertions.
 import static org.eclipse.daanse.sql.dialect.db.testsupport.RoundTripAssertions.assertSelectIdRowCountAndFirstWithParams;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
@@ -63,7 +64,7 @@ class MySqlGeneratorsRoundTripTest {
 
     @BeforeAll
     void setUp() throws Exception {
-        conn = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(),
+        conn = DriverManager.getConnection(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(),
                 CONTAINER.getPassword());
         dialect = new MySqlDialect(DialectInitData.fromConnection(conn));
         users = new TableReference(Optional.of(new SchemaReference(Optional.empty(), "rt")), "users",
@@ -136,7 +137,7 @@ class MySqlGeneratorsRoundTripTest {
     @Test
     void user_is_created_given_a_role_and_dropped() throws SQLException {
         // root may create users and read mysql.user; the container's user may not
-        try (Connection root = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root",
+        try (Connection root = DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root",
                 CONTAINER.getPassword())) {
             UserRoundTrip.assertUserRoundTrip(root, dialect.ddlGenerator(), new MySqlMetadataProvider(),
                     DatabasePrincipal.KIND_UNKNOWN, users, "rt_user", "rt_role");
@@ -164,7 +165,7 @@ class MySqlGeneratorsRoundTripTest {
                 List.of(RoutineParameter.in("n", "INT"), new RoutineParameter("total", ParameterMode.INOUT, "INT")),
                 null, "sql", "SET total = total + n");
         // root may create a function while the binary log is on; the container's user may not
-        try (Connection root = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root", CONTAINER.getPassword())) {
+        try (Connection root = DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root", CONTAINER.getPassword())) {
             RoutineRoundTrip.assertRoutineRoundTrip(root, dialect.ddlGenerator(), new MySqlMetadataProvider(), function, procedure,
                     "SELECT `rt`.`rt_add`(2, 3)", 5, List.of("n IN", "total INOUT"), "a + b", "total = total + n");
         }
@@ -173,7 +174,7 @@ class MySqlGeneratorsRoundTripTest {
     /** A role the dialect writes is created, again where it can say so, read back and dropped. */
     @Test
     void role_is_created_read_back_and_dropped() throws SQLException {
-        try (Connection root = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root",
+        try (Connection root = DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root",
                 CONTAINER.getPassword())) {
             UserRoundTrip.assertRoleRoundTrip(root, dialect.ddlGenerator(), new MySqlMetadataProvider(),
                     DatabasePrincipal.KIND_UNKNOWN, "rt_only_role");
@@ -186,7 +187,7 @@ class MySqlGeneratorsRoundTripTest {
      */
     @Test
     void routines_of_a_schema_without_tables_are_in_the_snapshot() throws SQLException {
-        Connection root = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root", CONTAINER.getPassword());
+        Connection root = DriverManager.getConnection(CONTAINER.getJdbcUrl(), "root", CONTAINER.getPassword());
         try (Statement s = root.createStatement()) {
             s.execute("CREATE DATABASE only_routines");
             s.execute("CREATE FUNCTION only_routines.f_alone() RETURNS INT DETERMINISTIC RETURN 1");

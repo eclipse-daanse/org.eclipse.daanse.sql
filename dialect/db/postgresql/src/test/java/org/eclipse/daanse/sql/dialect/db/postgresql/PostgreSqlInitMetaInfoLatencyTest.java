@@ -9,12 +9,15 @@
  */
 package org.eclipse.daanse.sql.dialect.db.postgresql;
 
+import java.io.PrintWriter;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.logging.Logger;
 
 import javax.sql.DataSource;
 
@@ -77,7 +80,7 @@ class PostgreSqlInitMetaInfoLatencyTest {
     }
 
     private DataSource ds() {
-        return new javax.sql.DataSource() {
+        return new DataSource() {
             @Override
             public Connection getConnection() throws SQLException {
                 return DriverManager.getConnection(jdbcUrl, USER, PASSWORD);
@@ -89,12 +92,12 @@ class PostgreSqlInitMetaInfoLatencyTest {
             }
 
             @Override
-            public java.io.PrintWriter getLogWriter() {
+            public PrintWriter getLogWriter() {
                 return null;
             }
 
             @Override
-            public void setLogWriter(java.io.PrintWriter w) {
+            public void setLogWriter(PrintWriter w) {
             }
 
             @Override
@@ -107,7 +110,7 @@ class PostgreSqlInitMetaInfoLatencyTest {
             }
 
             @Override
-            public java.util.logging.Logger getParentLogger() {
+            public Logger getParentLogger() {
                 return null;
             }
 
@@ -134,10 +137,10 @@ class PostgreSqlInitMetaInfoLatencyTest {
             md.isReadOnly();
             md.getMaxColumnNameLength();
             md.getSQLKeywords();
-            for (int t : new int[] { java.sql.ResultSet.TYPE_FORWARD_ONLY, java.sql.ResultSet.TYPE_SCROLL_INSENSITIVE,
-                    java.sql.ResultSet.TYPE_SCROLL_SENSITIVE }) {
-                for (int conc : new int[] { java.sql.ResultSet.CONCUR_READ_ONLY,
-                        java.sql.ResultSet.CONCUR_UPDATABLE }) {
+            for (int t : new int[] { ResultSet.TYPE_FORWARD_ONLY, ResultSet.TYPE_SCROLL_INSENSITIVE,
+                    ResultSet.TYPE_SCROLL_SENSITIVE }) {
+                for (int conc : new int[] { ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CONCUR_UPDATABLE }) {
                     md.supportsResultSetConcurrency(t, conc);
                 }
             }

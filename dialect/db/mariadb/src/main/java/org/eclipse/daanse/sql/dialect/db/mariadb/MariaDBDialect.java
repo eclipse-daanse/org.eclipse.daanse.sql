@@ -22,6 +22,13 @@
 
 package org.eclipse.daanse.sql.dialect.db.mariadb;
 
+import java.util.List;
+import java.util.Optional;
+
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.DialectVersion;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
+import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.db.mysql.MySqlDialect;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 
@@ -53,7 +60,7 @@ public class MariaDBDialect extends MySqlDialect {
         return "DATETIME";
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator cachedReturningGenerator;
+    private volatile ReturningGenerator cachedReturningGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public MariaDBDialect() {
@@ -61,7 +68,7 @@ public class MariaDBDialect extends MySqlDialect {
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public MariaDBDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public MariaDBDialect(DialectInitData init) {
         super(init);
     }
 
@@ -110,8 +117,8 @@ public class MariaDBDialect extends MySqlDialect {
      */
     @Override
     public boolean supportsRenameIndex() {
-        return org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)
-                || dialectVersion.atLeast(new org.eclipse.daanse.sql.dialect.api.DialectVersion(10, 5, 2));
+        return DialectVersion.UNKNOWN.equals(dialectVersion)
+                || dialectVersion.atLeast(new DialectVersion(10, 5, 2));
     }
 
     @Override
@@ -125,17 +132,17 @@ public class MariaDBDialect extends MySqlDialect {
      * {@code ALTER SEQUENCE ... RENAME TO} (verified live).
      */
     @Override
-    public java.util.Optional<String> renameSequence(String schemaName, String name, String newName) {
+    public Optional<String> renameSequence(String schemaName, String name, String newName) {
         if (!supportsSequences() || !supportsRenameSequence()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         String qualified = schemaName != null && !schemaName.isBlank() ? quoteIdentifier(schemaName, name)
                 : quoteIdentifier(name);
-        return java.util.Optional.of("ALTER TABLE " + qualified + " RENAME TO " + quoteIdentifier(newName));
+        return Optional.of("ALTER TABLE " + qualified + " RENAME TO " + quoteIdentifier(newName));
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator returningGenerator() {
+    public ReturningGenerator returningGenerator() {
         var local = cachedReturningGenerator;
         if (local != null)
             return local;
@@ -144,18 +151,18 @@ public class MariaDBDialect extends MySqlDialect {
             cachedReturningGenerator = local;
             return local;
         }
-        local = new org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator() {
+        local = new ReturningGenerator() {
             @Override
             public boolean supportsReturning() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> returning(java.util.List<String> columns) {
+            public Optional<String> returning(List<String> columns) {
                 if (columns == null || columns.isEmpty())
-                    return java.util.Optional.empty();
+                    return Optional.empty();
                 if (columns.size() == 1 && "*".equals(columns.get(0))) {
-                    return java.util.Optional.of(" RETURNING *");
+                    return Optional.of(" RETURNING *");
                 }
                 StringBuilder sb = new StringBuilder(" RETURNING ");
                 boolean first = true;
@@ -165,7 +172,7 @@ public class MariaDBDialect extends MySqlDialect {
                     sb.append(quoteIdentifier(c));
                     first = false;
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedReturningGenerator = local;
@@ -178,8 +185,8 @@ public class MariaDBDialect extends MySqlDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.PRESERVE;
     }
 
     /**
@@ -188,8 +195,8 @@ public class MariaDBDialect extends MySqlDialect {
      */
     @Override
     public boolean supportsUsers() {
-        return org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)
-                || dialectVersion.atLeast(new org.eclipse.daanse.sql.dialect.api.DialectVersion(10, 4, 2));
+        return DialectVersion.UNKNOWN.equals(dialectVersion)
+                || dialectVersion.atLeast(new DialectVersion(10, 4, 2));
     }
 
     /** MariaDB grants a role only, one made with {@code CREATE ROLE}; a user is no role there. */

@@ -40,9 +40,10 @@ import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 class DatabaseServiceImplH2Test {
-    private static final Logger LOGGER = org.slf4j.LoggerFactory.getLogger(DatabaseServiceImplH2Test.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(DatabaseServiceImplH2Test.class);
     private DatabaseService databaseService = new DatabaseServiceImpl();
 
     private String catalogName = UUID.randomUUID().toString().toUpperCase();

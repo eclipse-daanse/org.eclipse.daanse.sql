@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
@@ -677,7 +678,7 @@ class MariaDBMetadataProviderTest {
         List<Partition> partitions = provider.getAllPartitions(connection, null, DATABASE);
         // every partition reports the same partitioning expression
         assertThat(partitions).allMatch(p -> p.expression().isPresent()
-                && p.expression().get().toUpperCase(java.util.Locale.ROOT).contains("YEAR"));
+                && p.expression().get().toUpperCase(Locale.ROOT).contains("YEAR"));
     }
 
     @Test

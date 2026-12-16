@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +52,7 @@ class MicrosoftSqlServerDialectTest {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("MSSQL");
         dialect = new MicrosoftSqlServerDialect(
-                org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+                DialectInitData.fromConnection(connection));
         buf = new StringBuilder();
     }
 

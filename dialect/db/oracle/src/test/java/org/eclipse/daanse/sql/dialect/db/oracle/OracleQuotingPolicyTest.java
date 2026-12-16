@@ -17,9 +17,11 @@ import java.util.Optional;
 import java.util.OptionalInt;
 
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
+import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.dialect.api.IdentifierQuotingPolicy;
+import org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnMetaDataRecord;
 import org.junit.jupiter.api.Test;
 
@@ -46,8 +48,8 @@ class OracleQuotingPolicyTest {
     @Test
     void alterTableAddColumn_unquoted() {
         assertThat(dialectNever().ddlGenerator().alterTableAddColumn(EMP,
-                new org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord(
-                        new org.eclipse.daanse.sql.model.schema.ColumnReference(Optional.of(EMP), "NEW_COL"),
+                new ColumnDefinitionRecord(
+                        new ColumnReference(Optional.of(EMP), "NEW_COL"),
                         numColumn())))
                 .doesNotContain("\"").contains("EMPLOYEES").contains("NEW_COL");
     }

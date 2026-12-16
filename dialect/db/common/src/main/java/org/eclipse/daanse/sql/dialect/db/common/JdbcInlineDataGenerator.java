@@ -11,7 +11,6 @@ package org.eclipse.daanse.sql.dialect.db.common;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
 import org.eclipse.daanse.sql.model.type.Datatype;

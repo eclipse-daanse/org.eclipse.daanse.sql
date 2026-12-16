@@ -11,6 +11,7 @@ package org.eclipse.daanse.sql.dialect.db.sqlite.container;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,7 +41,7 @@ final class SqliteCli {
 
         /** Whether a statement failed: {@code Error:} in older CLIs, {@code Parse error} or the like in newer. */
         boolean failed() {
-            return exitCode != 0 || err.toLowerCase(java.util.Locale.ROOT).contains("error");
+            return exitCode != 0 || err.toLowerCase(Locale.ROOT).contains("error");
         }
     }
 

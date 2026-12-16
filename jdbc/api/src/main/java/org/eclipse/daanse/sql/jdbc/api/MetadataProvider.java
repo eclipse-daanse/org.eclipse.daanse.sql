@@ -16,6 +16,7 @@ package org.eclipse.daanse.sql.jdbc.api;
 import java.sql.Connection;
 import java.sql.JDBCType;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -27,15 +28,18 @@ import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.MaterializedView;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.PseudoColumn;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SuperTable;
@@ -244,7 +248,7 @@ public interface MetadataProvider {
         if (all.isEmpty()) {
             return List.of();
         }
-        java.util.List<Partition> result = new java.util.ArrayList<>();
+        List<Partition> result = new ArrayList<>();
         for (Partition p : all) {
             if (table.equals(p.table().name())) {
                 result.add(p);
@@ -477,7 +481,7 @@ public interface MetadataProvider {
      * Privileges on non-table objects (schema, database, routine, sequence, ...);
      * no JDBC equivalent exists.
      */
-    default Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
+    default Optional<List<ObjectPrivilege>> getAllObjectPrivileges(
             Connection connection, String catalog, String schema) throws SQLException {
         return Optional.empty();
     }
@@ -486,7 +490,7 @@ public interface MetadataProvider {
      * Role membership edges (GRANT role TO grantee); no JDBC equivalent.
      * Empty when the dialect keeps none or the current user may not read them.
      */
-    default Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(
+    default Optional<List<RoleMembership>> getAllRoleMemberships(
             Connection connection) throws SQLException {
         return Optional.empty();
     }
@@ -495,7 +499,7 @@ public interface MetadataProvider {
      * Database principals (users and roles), built-ins included; no JDBC
      * equivalent. Empty when unreadable for the current user.
      */
-    default Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(
+    default Optional<List<DatabasePrincipal>> getAllPrincipals(
             Connection connection) throws SQLException {
         return Optional.empty();
     }

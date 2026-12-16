@@ -41,6 +41,7 @@ import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.Statement;
+import net.sf.jsqlparser.statement.Statements;
 import net.sf.jsqlparser.statement.select.AllColumns;
 import net.sf.jsqlparser.statement.select.AllTableColumns;
 import net.sf.jsqlparser.statement.select.FromItem;
@@ -87,7 +88,7 @@ public class DeparserColumResolver extends JSQLColumResolver {
      */
     @Override
     public String getResolvedStatementText(String sqlStr) throws JSQLParserException {
-        net.sf.jsqlparser.statement.Statements statements =
+        Statements statements =
                 CCJSqlParserUtil.parseStatements(BlankLines.collapse(sqlStr));
         if (statements == null || statements.size() != 1) {
             throw new JSQLParserException("expected exactly one statement, the text holds "

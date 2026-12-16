@@ -42,14 +42,17 @@ import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
+import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.MaterializedView;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.jdbc.api.schema.PartitionMethod;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
@@ -57,11 +60,13 @@ import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.PseudoColumn;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SequenceReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Synonym;
 import org.eclipse.daanse.sql.jdbc.api.schema.SynonymReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
 import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
@@ -73,18 +78,23 @@ import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedType;
 import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedTypeReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.eclipse.daanse.sql.jdbc.record.schema.CheckConstraintRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ColumnMetaDataRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnPrivilegeRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ImportedKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoItemRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.MaterializedViewRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PartitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PrimaryKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PseudoColumnRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SequenceRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SynonymRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TableDefinitionRecord;
@@ -281,7 +291,7 @@ public class OracleMetadataProvider implements MetadataProvider {
      * the connection asks for it ({@code remarksReporting}).
      */
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition>> getAllTableDefinitions(
+    public Optional<List<TableDefinition>> getAllTableDefinitions(
             Connection connection, String catalog, String schemaPattern, String tableNamePattern, String[] types)
             throws SQLException {
         List<String> objectTypes = types == null ? List.of("TABLE", "VIEW", "SYNONYM") : List.of(types);
@@ -298,7 +308,7 @@ public class OracleMetadataProvider implements MetadataProvider {
             sql.append("AND o.OBJECT_NAME LIKE ? ESCAPE '/'\n");
         }
         sql.append("ORDER BY o.OBJECT_TYPE, o.OWNER, o.OBJECT_NAME");
-        List<org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition> tables = new ArrayList<>();
+        List<TableDefinition> tables = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql.toString())) {
             int index = 1;
             if (objectTypes.isEmpty()) {
@@ -595,7 +605,7 @@ public class OracleMetadataProvider implements MetadataProvider {
         if (type == null) {
             return PartitionMethod.OTHER;
         }
-        return switch (type.toUpperCase(java.util.Locale.ROOT)) {
+        return switch (type.toUpperCase(Locale.ROOT)) {
         case "RANGE" -> PartitionMethod.RANGE;
         case "LIST" -> PartitionMethod.LIST;
         case "HASH" -> PartitionMethod.HASH;
@@ -1673,7 +1683,7 @@ public class OracleMetadataProvider implements MetadataProvider {
 
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
+    public Optional<List<ObjectPrivilege>> getAllObjectPrivileges(
             Connection connection, String catalog, String schema) throws SQLException {
         // Non-table objects from TAB_PRIVS: procedures, functions, packages, sequences, types,
         // directories, ... (bodies excluded).
@@ -1688,12 +1698,12 @@ public class OracleMetadataProvider implements MetadataProvider {
                 ORDER BY o.OBJECT_TYPE, OBJECT_NAME, t.PRIVILEGE, t.GRANTEE
                 """);
         String schemaName = resolveSchema(schema, connection);
-        List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result = new ArrayList<>();
+        List<ObjectPrivilege> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    result.add(new org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord(
+                    result.add(new ObjectPrivilegeRecord(
                             rs.getString("OBJECT_TYPE"), Optional.empty(), Optional.of(schemaName),
                             rs.getString("OBJECT_NAME"), Optional.ofNullable(rs.getString("GRANTOR")),
                             rs.getString("GRANTEE"), rs.getString("PRIVILEGE"),
@@ -1848,7 +1858,7 @@ public class OracleMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new PrimaryKeyRecord(tableRef, colRefs, Optional.of(constraintName));
         }
     }
@@ -1875,7 +1885,7 @@ public class OracleMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new UniqueConstraintRecord(constraintName, tableRef, colRefs);
         }
     }
@@ -1890,7 +1900,7 @@ public class OracleMetadataProvider implements MetadataProvider {
      * {@code VARCHAR2 (n CHAR)} in AL32UTF8.
      */
     @Override
-    public Optional<List<org.eclipse.daanse.sql.model.schema.ColumnDefinition>> getAllColumnDefinitions(
+    public Optional<List<ColumnDefinition>> getAllColumnDefinitions(
             Connection connection, String catalog, String schemaPattern, String tableNamePattern,
             String columnNamePattern) throws SQLException {
         String sql = dictionary("""
@@ -1903,7 +1913,7 @@ public class OracleMetadataProvider implements MetadataProvider {
                 ORDER BY t.OWNER, t.TABLE_NAME, t.COLUMN_ID
                 """);
         String schemaName = resolveSchema(schemaPattern, connection);
-        List<org.eclipse.daanse.sql.model.schema.ColumnDefinition> out = new ArrayList<>();
+        List<ColumnDefinition> out = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
@@ -1922,35 +1932,35 @@ public class OracleMetadataProvider implements MetadataProvider {
                     String columnDefault = rs.getString("DATA_DEFAULT"); // bufferable here
                     String comments = rs.getString("COMMENTS");
 
-                    java.sql.JDBCType jdbcType = mapOracleType(dataType);
-                    java.util.OptionalInt size;
-                    java.util.OptionalInt scale = java.util.OptionalInt.empty();
+                    JDBCType jdbcType = mapOracleType(dataType);
+                    OptionalInt size;
+                    OptionalInt scale = OptionalInt.empty();
                     if (isNumericJdbc(jdbcType)) {
-                        size = precNull ? java.util.OptionalInt.empty() : java.util.OptionalInt.of((int) dataPrecision);
+                        size = precNull ? OptionalInt.empty() : OptionalInt.of((int) dataPrecision);
                         if (!scaleNull && dataScale != 0)
-                            scale = java.util.OptionalInt.of((int) dataScale);
+                            scale = OptionalInt.of((int) dataScale);
                     } else {
                         long length = TEXT_TYPES.contains(dataType) ? charLength : dataLength;
-                        size = length > 0 ? java.util.OptionalInt.of((int) length) : java.util.OptionalInt.empty();
+                        size = length > 0 ? OptionalInt.of((int) length) : OptionalInt.empty();
                     }
-                    org.eclipse.daanse.sql.model.schema.ColumnMetaData.Nullability n = "Y".equalsIgnoreCase(nullable)
-                            ? org.eclipse.daanse.sql.model.schema.ColumnMetaData.Nullability.NULLABLE
-                            : org.eclipse.daanse.sql.model.schema.ColumnMetaData.Nullability.NO_NULLS;
+                    ColumnMetaData.Nullability n = "Y".equalsIgnoreCase(nullable)
+                            ? ColumnMetaData.Nullability.NULLABLE
+                            : ColumnMetaData.Nullability.NO_NULLS;
 
                     Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), owner));
-                    org.eclipse.daanse.sql.model.schema.TableReference tableRef = new TableReference(oSchema,
+                    TableReference tableRef = new TableReference(oSchema,
                             tableName);
-                    org.eclipse.daanse.sql.model.schema.ColumnReference colRef = new ColumnReference(
+                    ColumnReference colRef = new ColumnReference(
                             Optional.of(tableRef), columnName);
 
-                    org.eclipse.daanse.sql.model.schema.ColumnMetaData meta = new org.eclipse.daanse.sql.jdbc.record.schema.ColumnMetaDataRecord(
-                            jdbcType, dataType, size, scale, java.util.OptionalInt.empty(), n,
-                            java.util.OptionalInt.empty(), Optional.ofNullable(comments),
+                    ColumnMetaData meta = new ColumnMetaDataRecord(
+                            jdbcType, dataType, size, scale, OptionalInt.empty(), n,
+                            OptionalInt.empty(), Optional.ofNullable(comments),
                             Optional.ofNullable(columnDefault).map(String::trim).filter(s -> !s.isEmpty()),
-                            org.eclipse.daanse.sql.model.schema.ColumnMetaData.AutoIncrement.UNKNOWN,
-                            org.eclipse.daanse.sql.model.schema.ColumnMetaData.GeneratedColumn.UNKNOWN);
+                            ColumnMetaData.AutoIncrement.UNKNOWN,
+                            ColumnMetaData.GeneratedColumn.UNKNOWN);
 
-                    out.add(new org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord(colRef, meta));
+                    out.add(new ColumnDefinitionRecord(colRef, meta));
                 }
             }
         }
@@ -1958,27 +1968,27 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
 
-    private static java.sql.JDBCType mapOracleType(String oracleType) {
+    private static JDBCType mapOracleType(String oracleType) {
         if (oracleType == null)
-            return java.sql.JDBCType.OTHER;
+            return JDBCType.OTHER;
         return switch (oracleType.toUpperCase()) {
-        case "NUMBER" -> java.sql.JDBCType.NUMERIC;
-        case "INTEGER" -> java.sql.JDBCType.INTEGER;
-        case "FLOAT", "BINARY_FLOAT" -> java.sql.JDBCType.REAL;
-        case "BINARY_DOUBLE" -> java.sql.JDBCType.DOUBLE;
-        case "VARCHAR", "VARCHAR2", "NVARCHAR2" -> java.sql.JDBCType.VARCHAR;
-        case "CHAR", "NCHAR" -> java.sql.JDBCType.CHAR;
-        case "CLOB", "NCLOB" -> java.sql.JDBCType.CLOB;
-        case "BLOB" -> java.sql.JDBCType.BLOB;
-        case "DATE" -> java.sql.JDBCType.DATE;
-        case "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE" -> java.sql.JDBCType.TIMESTAMP;
-        case "RAW", "LONG RAW" -> java.sql.JDBCType.VARBINARY;
-        default -> java.sql.JDBCType.OTHER;
+        case "NUMBER" -> JDBCType.NUMERIC;
+        case "INTEGER" -> JDBCType.INTEGER;
+        case "FLOAT", "BINARY_FLOAT" -> JDBCType.REAL;
+        case "BINARY_DOUBLE" -> JDBCType.DOUBLE;
+        case "VARCHAR", "VARCHAR2", "NVARCHAR2" -> JDBCType.VARCHAR;
+        case "CHAR", "NCHAR" -> JDBCType.CHAR;
+        case "CLOB", "NCLOB" -> JDBCType.CLOB;
+        case "BLOB" -> JDBCType.BLOB;
+        case "DATE" -> JDBCType.DATE;
+        case "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE" -> JDBCType.TIMESTAMP;
+        case "RAW", "LONG RAW" -> JDBCType.VARBINARY;
+        default -> JDBCType.OTHER;
         };
     }
 
 
-    private static boolean isNumericJdbc(java.sql.JDBCType t) {
+    private static boolean isNumericJdbc(JDBCType t) {
         if (t == null)
             return false;
         return switch (t) {
@@ -1988,7 +1998,7 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
+    public Optional<List<RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
         // USER: the user's own memberships (USER_ROLE_PRIVS, those of PUBLIC among them) and those of
         // the roles it holds, directly or through other roles (ROLE_ROLE_PRIVS); who else holds a
@@ -2000,10 +2010,10 @@ public class OracleMetadataProvider implements MetadataProvider {
                         UNION
                         SELECT ROLE AS GRANTEE, GRANTED_ROLE, ADMIN_OPTION FROM ROLE_ROLE_PRIVS
                         ORDER BY 1, 2""";
-        List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
+        List<RoleMembership> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
+                result.add(new RoleMembershipRecord(
                         rs.getString("GRANTEE"), rs.getString("GRANTED_ROLE"),
                         Optional.empty(), Optional.ofNullable(rs.getString("ADMIN_OPTION"))));
             }
@@ -2012,20 +2022,20 @@ public class OracleMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
+    public Optional<List<DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
-        List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
+        List<DatabasePrincipal> result = new ArrayList<>();
         try {
             for (String user : userNames(connection)) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(user,
-                        org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
+                result.add(new DatabasePrincipalRecord(user,
+                        DatabasePrincipal.KIND_USER));
             }
         } catch (SQLException e) {
             return Optional.empty();
         }
         for (String role : roleNames(connection)) {
-            result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(role,
-                    org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_ROLE));
+            result.add(new DatabasePrincipalRecord(role,
+                    DatabasePrincipal.KIND_ROLE));
         }
         return Optional.of(List.copyOf(result));
     }

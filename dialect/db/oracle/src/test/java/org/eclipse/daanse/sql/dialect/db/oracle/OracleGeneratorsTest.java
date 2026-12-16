@@ -114,7 +114,7 @@ class OracleGeneratorsTest {
                 table("APP", "P"), List.of("ID"), "NO ACTION", "NO ACTION"));
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     void known_functions_of_a_data_source_view() {
         assertThat(d.functionGenerator().generateKnownFunction(KnownFunction.TO_TEXT, List.of("x")))
                 .hasToString("TO_CHAR(x)");

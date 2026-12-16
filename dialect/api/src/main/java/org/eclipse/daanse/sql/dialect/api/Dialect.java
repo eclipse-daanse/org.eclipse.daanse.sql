@@ -31,6 +31,7 @@ import java.sql.SQLException;
 
 import org.eclipse.daanse.sql.dialect.api.capability.DialectCapabilitiesProvider;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CastGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator;
@@ -161,8 +162,8 @@ public interface Dialect
      * Bulk-load statement emission ({@code CSVREAD}, {@code COPY},
      * {@code LOAD DATA ...}).
      */
-    default org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator bulkLoadGenerator() {
-        return new org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator() {
+    default BulkLoadGenerator bulkLoadGenerator() {
+        return new BulkLoadGenerator() {
         };
     }
 

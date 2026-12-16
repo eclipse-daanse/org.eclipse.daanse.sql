@@ -16,6 +16,7 @@ package org.eclipse.daanse.sql.statement.api;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.statement.api.expression.Predicate;
@@ -75,6 +76,6 @@ public final class UpdateStatementBuilder {
 
     public UpdateStatement build() {
         return new UpdateStatement(Objects.requireNonNull(table, "table"), List.copyOf(assignments),
-                List.copyOf(filters), java.util.Optional.ofNullable(footerComment));
+                List.copyOf(filters), Optional.ofNullable(footerComment));
     }
 }

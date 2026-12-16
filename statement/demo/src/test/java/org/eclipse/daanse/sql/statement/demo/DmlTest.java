@@ -15,21 +15,23 @@ package org.eclipse.daanse.sql.statement.demo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import org.eclipse.daanse.sql.dialect.api.Dialect;
 import org.eclipse.daanse.sql.model.type.Datatype;
 import org.eclipse.daanse.sql.dialect.db.common.AnsiDialect;
 import org.eclipse.daanse.sql.statement.api.DeleteStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.Expressions;
+import org.eclipse.daanse.sql.statement.api.From;
 import org.eclipse.daanse.sql.statement.api.InsertStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.Predicates;
+import org.eclipse.daanse.sql.statement.api.SelectStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.UpdateStatementBuilder;
+import org.eclipse.daanse.sql.statement.api.model.TableAlias;
 import org.eclipse.daanse.sql.statement.render.DialectSqlRenderer;
 import org.junit.jupiter.api.Test;
 
 /** Golden tests for the INSERT/UPDATE/DELETE statements (rendered with the ANSI dialect). */
 class DmlTest {
 
-    private final DialectSqlRenderer renderer = new DialectSqlRenderer((Dialect) new AnsiDialect());
+    private final DialectSqlRenderer renderer = new DialectSqlRenderer(new AnsiDialect());
 
     @Test
     void insertValues() {
@@ -66,11 +68,11 @@ class DmlTest {
 
     @Test
     void insertFromSelect() {
-        org.eclipse.daanse.sql.statement.api.SelectStatementBuilder src = org.eclipse.daanse.sql.statement.api.SelectStatementBuilder
+        SelectStatementBuilder src = SelectStatementBuilder
                 .create();
-        org.eclipse.daanse.sql.statement.api.model.TableAlias p = org.eclipse.daanse.sql.statement.api.model.TableAlias
+        TableAlias p = TableAlias
                 .of("p");
-        src.from(org.eclipse.daanse.sql.statement.api.From.table("product", p));
+        src.from(From.table("product", p));
         src.project(Expressions.column(p, "id"), null);
         src.project(Expressions.column(p, "name"), null);
         String sql = renderer.render(InsertStatementBuilder.create().into("product_archive").columns("id", "name")

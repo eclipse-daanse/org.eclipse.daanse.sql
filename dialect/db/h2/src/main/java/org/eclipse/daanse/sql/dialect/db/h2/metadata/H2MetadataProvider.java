@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -644,7 +645,7 @@ public class H2MetadataProvider implements MetadataProvider {
 
     /** The language of a routine's body: H2's routines are Java methods ({@code EXTERNAL_LANGUAGE}). */
     private static Optional<String> language(ResultSet rs) throws SQLException {
-        return Optional.ofNullable(rs.getString("EXTERNAL_LANGUAGE")).map(l -> l.toLowerCase(java.util.Locale.ROOT));
+        return Optional.ofNullable(rs.getString("EXTERNAL_LANGUAGE")).map(l -> l.toLowerCase(Locale.ROOT));
     }
 
 
@@ -958,7 +959,7 @@ public class H2MetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new PrimaryKeyRecord(tableRef, colRefs, Optional.of(constraintName));
         }
     }
@@ -985,7 +986,7 @@ public class H2MetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new UniqueConstraintRecord(constraintName, tableRef, colRefs);
         }
     }

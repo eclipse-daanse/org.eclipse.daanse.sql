@@ -12,6 +12,7 @@
  */
 package org.eclipse.daanse.sql.guard.jsqltranspiler;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -207,7 +208,7 @@ final class StatementPolicy {
     private static final Pattern CAST_ARGUMENT = Pattern.compile("[0-9]+|max|MAX");
 
     private final Predicate<String> whitelisted;
-    private final List<String> disallowed = new java.util.ArrayList<>();
+    private final List<String> disallowed = new ArrayList<>();
     private int nodes;
 
     private StatementPolicy(Predicate<String> whitelisted) {
@@ -400,7 +401,7 @@ final class StatementPolicy {
         // the parser keeps the arguments in the type's name: "varchar (10)", "decimal (10, 2)"
         String written = type.getDataType() == null ? "" : type.getDataType().trim();
         String name = written;
-        List<String> arguments = new java.util.ArrayList<>();
+        List<String> arguments = new ArrayList<>();
         int open = written.indexOf('(');
         if (open >= 0) {
             if (!written.endsWith(")")) {

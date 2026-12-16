@@ -12,6 +12,7 @@ package org.eclipse.daanse.sql.dialect.db.mssqlserver.metadata;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Optional;
@@ -47,7 +48,7 @@ class MsSqlSynonymsTest {
     @BeforeAll
     void setUp() throws Exception {
         Class.forName("com.microsoft.sqlserver.jdbc.SQLServerDriver");
-        connection = java.sql.DriverManager.getConnection(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(),
+        connection = DriverManager.getConnection(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(),
                 CONTAINER.getPassword());
         try (Statement stmt = connection.createStatement()) {
             stmt.execute("CREATE TABLE customers (id INT PRIMARY KEY, name NVARCHAR(100))");

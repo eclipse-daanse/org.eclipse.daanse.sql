@@ -22,6 +22,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -138,7 +139,7 @@ class SqliteGeneratorsRoundTripTest {
                 List.of(IndexColumn.descending("name"), IndexColumn.ascending("id")), false, null);
         try (Statement s = conn.createStatement()) {
             s.execute(dialect.ddlGenerator().createIndex(index, false).orElseThrow());
-            List<String> columns = new java.util.ArrayList<>();
+            List<String> columns = new ArrayList<>();
             try (ResultSet rs = s.executeQuery(
                     "SELECT name, \"desc\" FROM pragma_index_xinfo('ix_users_desc') WHERE \"key\" = 1 ORDER BY seqno")) {
                 while (rs.next()) {

@@ -15,6 +15,7 @@ package org.eclipse.daanse.sql.dialect.db.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
 import org.eclipse.daanse.sql.dialect.api.IdentifierQuotingPolicy;
 import org.junit.jupiter.api.Nested;
@@ -27,7 +28,7 @@ class IdentifierQuotingPolicyTest {
         private final IdentifierCaseFolding folding;
 
         FoldingDialect(IdentifierCaseFolding folding) {
-            super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+            super(DialectInitData.ansiDefaults());
             this.folding = folding;
         }
 

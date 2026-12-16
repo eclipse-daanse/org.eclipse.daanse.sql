@@ -46,7 +46,7 @@ class PostgreSqlDialectTest {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("POSTGRESQL");
         dialect = new PostgreSqlDialect(
-                org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+                DialectInitData.fromConnection(connection));
     }
 
     @Test

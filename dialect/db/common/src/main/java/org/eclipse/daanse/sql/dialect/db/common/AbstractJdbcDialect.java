@@ -31,10 +31,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.DialectVersion;
 import org.eclipse.daanse.sql.dialect.api.IdentifierQuotingPolicy;
 import org.eclipse.daanse.sql.dialect.api.capability.AggregateCapabilities;
 import org.eclipse.daanse.sql.dialect.api.capability.JoinCapabilities;
@@ -110,7 +112,7 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
 
     protected String productVersion = "";
 
-    protected org.eclipse.daanse.sql.dialect.api.DialectVersion dialectVersion = org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN;
+    protected DialectVersion dialectVersion = DialectVersion.UNKNOWN;
 
     private Set<List<Integer>> supportedResultSetTypes = null;
 
@@ -126,12 +128,12 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
     private final JdbcDdlEmitter ddl = new JdbcDdlEmitter(this);
     private final JdbcLiteralQuoter literals = new JdbcLiteralQuoter(new JdbcLiteralQuoter.Hooks() {
         @Override
-        public void quoteDateLiteral(StringBuilder buf, java.sql.Date date) {
+        public void quoteDateLiteral(StringBuilder buf, Date date) {
             AbstractJdbcDialect.this.quoteDateLiteral(buf, date);
         }
 
         @Override
-        public void quoteTimestampLiteral(StringBuilder buf, String value, java.sql.Timestamp timestamp) {
+        public void quoteTimestampLiteral(StringBuilder buf, String value, Timestamp timestamp) {
             AbstractJdbcDialect.this.quoteTimestampLiteral(buf, value, timestamp);
         }
     });
@@ -150,14 +152,14 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
         this.quoteIdentifierString = quote;
     }
 
-    public AbstractJdbcDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public AbstractJdbcDialect(DialectInitData init) {
         if (init == null) {
-            init = org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults();
+            init = DialectInitData.ansiDefaults();
         }
         applyInit(init);
     }
 
-    private void applyInit(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    private void applyInit(DialectInitData init) {
         // Pass null through directly: null means "driver doesn't support identifier
         // quoting" and emitIdentifier emits verbatim in that case.
         this.quoteIdentifierString = init.quoteIdentifierString();
@@ -169,9 +171,9 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
         if (init.maxColumnNameLength() > 0) {
             this.maxColumnNameLength = init.maxColumnNameLength();
         }
-        java.util.Set<String> combined = new HashSet<>(SQL92_RESERVED_LOWER);
+        Set<String> combined = new HashSet<>(SQL92_RESERVED_LOWER);
         combined.addAll(init.sqlKeywordsLower());
-        this.sqlKeywordsLower = java.util.Set.copyOf(combined);
+        this.sqlKeywordsLower = Set.copyOf(combined);
         if (init.quotingPolicy() != null) {
             setQuotingPolicy(init.quotingPolicy());
         }
@@ -183,7 +185,7 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
             String csv = metaData.getSQLKeywords();
             if (csv != null && !csv.isEmpty()) {
                 for (String kw : csv.split(",")) {
-                    String trimmed = kw.trim().toLowerCase(java.util.Locale.ROOT);
+                    String trimmed = kw.trim().toLowerCase(Locale.ROOT);
                     if (!trimmed.isEmpty()) {
                         result.add(trimmed);
                     }
@@ -549,7 +551,7 @@ public abstract class AbstractJdbcDialect implements Dialect, SqlGenerator, DdlG
     }
 
     protected Set<List<Integer>> deduceSupportedResultSetStyles(DatabaseMetaData databaseMetaData) {
-        Set<List<Integer>> supports = new HashSet<List<Integer>>();
+        Set<List<Integer>> supports = new HashSet<>();
         for (int type : RESULT_SET_TYPE_VALUES) {
             for (int concurrency : CONCURRENCY_VALUES) {
                 try {

@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,7 +43,7 @@ class ClickHouseDialectTest {
         when(metaData.getDatabaseProductName()).thenReturn("ClickHouse");
         when(metaData.getDatabaseProductVersion()).thenReturn("23.0");
         dialect = new ClickHouseDialect(
-                org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+                DialectInitData.fromConnection(connection));
     }
 
     @Test

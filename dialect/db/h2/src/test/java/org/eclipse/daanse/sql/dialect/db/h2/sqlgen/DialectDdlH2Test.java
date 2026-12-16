@@ -15,6 +15,7 @@ package org.eclipse.daanse.sql.dialect.db.h2.sqlgen;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -23,6 +24,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.db.h2.metadata.H2MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
@@ -52,8 +55,8 @@ class DialectDdlH2Test {
                     )
                     """);
         }
-        dialect = new H2Dialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
-        metaInfo = new DatabaseServiceImpl().createMetaInfo(connection, new org.eclipse.daanse.sql.dialect.db.h2.metadata.H2MetadataProvider());
+        dialect = new H2Dialect(DialectInitData.fromConnection(connection));
+        metaInfo = new DatabaseServiceImpl().createMetaInfo(connection, new H2MetadataProvider());
     }
 
     @AfterAll
@@ -144,7 +147,7 @@ class DialectDdlH2Test {
             try (PreparedStatement ps = replay.prepareStatement(insertDml)) {
                 ps.setInt(1, 42);
                 ps.setString(2, "Alice");
-                ps.setBigDecimal(3, new java.math.BigDecimal("1000.00"));
+                ps.setBigDecimal(3, new BigDecimal("1000.00"));
                 ps.executeUpdate();
             }
             try (PreparedStatement ps = replay.prepareStatement(selectDml);

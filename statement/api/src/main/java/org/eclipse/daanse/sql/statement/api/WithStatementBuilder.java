@@ -16,6 +16,7 @@ package org.eclipse.daanse.sql.statement.api;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.eclipse.daanse.sql.statement.api.model.CommonTableExpression;
 import org.eclipse.daanse.sql.statement.api.model.Statement;
@@ -86,6 +87,6 @@ public final class WithStatementBuilder {
             throw new IllegalStateException("WITH requires at least one common-table expression");
         }
         return new WithStatement(List.copyOf(ctes), recursive, Objects.requireNonNull(body, "body"),
-                java.util.Optional.ofNullable(footerComment));
+                Optional.ofNullable(footerComment));
     }
 }

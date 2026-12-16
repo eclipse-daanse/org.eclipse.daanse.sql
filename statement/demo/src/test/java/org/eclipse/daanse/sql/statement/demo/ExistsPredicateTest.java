@@ -24,6 +24,7 @@ import org.eclipse.daanse.sql.statement.api.Expressions;
 import org.eclipse.daanse.sql.statement.api.From;
 import org.eclipse.daanse.sql.statement.api.Predicates;
 import org.eclipse.daanse.sql.statement.api.SelectStatementBuilder;
+import org.eclipse.daanse.sql.statement.api.expression.Predicate;
 import org.eclipse.daanse.sql.statement.api.model.SelectStatement;
 import org.eclipse.daanse.sql.statement.api.model.TableAlias;
 import org.eclipse.daanse.sql.statement.api.render.RenderedSql;
@@ -39,12 +40,12 @@ class ExistsPredicateTest {
     private final DialectSqlRenderer renderer = new DialectSqlRenderer(new AnsiDialect());
 
     /** {@code select l.order_id from line l} (optionally correlated to the outer alias). */
-    private static SelectStatement lines(org.eclipse.daanse.sql.statement.api.expression.Predicate... filters) {
+    private static SelectStatement lines(Predicate... filters) {
         SelectStatementBuilder sub = SelectStatementBuilder.create();
         TableAlias l = TableAlias.of("l");
         sub.from(From.table("line", l));
         sub.project(Expressions.column(l, "order_id"), BestFitColumnType.INT);
-        for (org.eclipse.daanse.sql.statement.api.expression.Predicate f : filters) {
+        for (Predicate f : filters) {
             sub.where(f);
         }
         return sub.build();

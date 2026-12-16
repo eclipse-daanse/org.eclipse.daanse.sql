@@ -13,6 +13,7 @@
  */
 package org.eclipse.daanse.sql.statement.api;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,7 +59,7 @@ public final class Predicates {
      * expansion instead (see {@code Predicate.InTuple}).
      */
     public static Predicate inTuple(List<SqlExpression> columns, List<List<SqlExpression>> rows) {
-        List<List<SqlExpression>> copy = new java.util.ArrayList<>(rows.size());
+        List<List<SqlExpression>> copy = new ArrayList<>(rows.size());
         for (List<SqlExpression> row : rows) {
             if (row.size() != columns.size()) {
                 throw new IllegalArgumentException(

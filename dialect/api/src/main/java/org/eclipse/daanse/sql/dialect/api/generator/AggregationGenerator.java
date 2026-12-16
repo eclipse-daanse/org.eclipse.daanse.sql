@@ -12,6 +12,7 @@ package org.eclipse.daanse.sql.dialect.api.generator;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 
@@ -40,9 +41,9 @@ public interface AggregationGenerator extends IdentifierQuoter {
 
     // -------------------- list / string aggregation --------------------
 
-    default java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    default Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     /** Whether list aggregation is supported by this dialect. */
@@ -52,9 +53,9 @@ public interface AggregationGenerator extends IdentifierQuoter {
 
     // -------------------- NTH_VALUE --------------------
 
-    default java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    default Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     default boolean supportsNthValue() {
@@ -68,15 +69,15 @@ public interface AggregationGenerator extends IdentifierQuoter {
     // -------------------- PERCENTILE --------------------
 
     /** Discrete percentile aggregate; empty when not supported. */
-    default java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    default Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     /** Continuous (interpolated) percentile aggregate; empty when not supported. */
-    default java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    default Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     default boolean supportsPercentileDisc() {
@@ -89,8 +90,8 @@ public interface AggregationGenerator extends IdentifierQuoter {
 
     // -------------------- bitwise aggregation --------------------
 
-    default java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
-        return java.util.Optional.empty();
+    default Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+        return Optional.empty();
     }
 
     /** Whether the given bitwise operation is supported. */

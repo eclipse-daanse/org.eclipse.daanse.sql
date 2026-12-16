@@ -21,6 +21,8 @@
  */
 package org.eclipse.daanse.sql.model.type;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.stream.Stream;
 
 
@@ -137,10 +139,10 @@ public enum Datatype {
         return Stream.of(Datatype.values()).filter(e -> e.getValue().equalsIgnoreCase(v)).findFirst().orElse(NUMERIC);
     }
 
-    private static final java.util.Map<String, Datatype> SQL_NAME_ALIASES = sqlNameAliases();
+    private static final Map<String, Datatype> SQL_NAME_ALIASES = sqlNameAliases();
 
-    private static java.util.Map<String, Datatype> sqlNameAliases() {
-        java.util.Map<String, Datatype> m = new java.util.HashMap<>();
+    private static Map<String, Datatype> sqlNameAliases() {
+        Map<String, Datatype> m = new HashMap<>();
         // Character types — every flavour maps to VARCHAR.
         m.put("VARCHAR", VARCHAR);
         m.put("CHAR", VARCHAR);

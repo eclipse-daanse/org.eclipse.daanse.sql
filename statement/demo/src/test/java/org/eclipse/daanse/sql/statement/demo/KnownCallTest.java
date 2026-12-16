@@ -16,6 +16,7 @@ package org.eclipse.daanse.sql.statement.demo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
@@ -180,7 +181,7 @@ class KnownCallTest {
 
     @Test
     void knownCall_copiesItsArgumentList() {
-        java.util.List<SqlExpression> args = new java.util.ArrayList<>(List.of(A));
+        List<SqlExpression> args = new ArrayList<>(List.of(A));
         SqlExpression.KnownCall call = new SqlExpression.KnownCall(KnownFunction.ABS, args);
         args.add(B);
         assertEquals(1, call.arguments().size());

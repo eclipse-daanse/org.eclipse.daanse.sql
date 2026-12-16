@@ -19,16 +19,22 @@ import java.util.Set;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
+import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.MaterializedView;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.Synonym;
 import org.eclipse.daanse.sql.jdbc.api.schema.TableDefinition;
+import org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.jdbc.api.schema.UniqueConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedType;
@@ -99,32 +105,32 @@ public interface StructureInfo {
     }
 
     /** @return the partitions, empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.Partition> partitions() {
+    default List<Partition> partitions() {
         return List.of();
     }
 
     /** @return the table privileges, empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.TablePrivilege> tablePrivileges() {
+    default List<TablePrivilege> tablePrivileges() {
         return List.of();
     }
 
     /** @return the column privileges, empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege> columnPrivileges() {
+    default List<ColumnPrivilege> columnPrivileges() {
         return List.of();
     }
 
     /** @return privileges on non-table objects (schema, database, routine, ...), empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> objectPrivileges() {
+    default List<ObjectPrivilege> objectPrivileges() {
         return List.of();
     }
 
     /** @return role membership edges (GRANT role TO grantee), empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> roleMemberships() {
+    default List<RoleMembership> roleMemberships() {
         return List.of();
     }
 
     /** @return database principals (users and roles), empty list if not available */
-    default List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> principals() {
+    default List<DatabasePrincipal> principals() {
         return List.of();
     }
 

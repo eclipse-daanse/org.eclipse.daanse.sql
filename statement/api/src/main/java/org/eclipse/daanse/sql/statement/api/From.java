@@ -13,6 +13,9 @@
  */
 package org.eclipse.daanse.sql.statement.api;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -83,10 +86,10 @@ public final class From {
      * carried as-is and the dialect-specific SQL is generated at render time (see
      * {@link FromClause.FromInline}).
      */
-    public static FromClause.FromInline inline(java.util.List<String> columnNames, java.util.List<String> columnTypes,
-            java.util.List<String[]> rows, TableAlias alias) {
-        return new FromClause.FromInline(java.util.List.copyOf(columnNames), java.util.List.copyOf(columnTypes),
-                java.util.List.copyOf(rows), alias);
+    public static FromClause.FromInline inline(List<String> columnNames, List<String> columnTypes,
+            List<String[]> rows, TableAlias alias) {
+        return new FromClause.FromInline(List.copyOf(columnNames), List.copyOf(columnTypes),
+                List.copyOf(rows), alias);
     }
 
     /**
@@ -132,7 +135,7 @@ public final class From {
             if (first == p.items().get(0)) {
                 return from;
             }
-            java.util.List<FromClause> items = new java.util.ArrayList<>(p.items());
+            List<FromClause> items = new ArrayList<>(p.items());
             items.set(0, first);
             return new FromClause.FromProduct(items);
         }
@@ -145,10 +148,10 @@ public final class From {
      * {@link FromClause.FromProduct}).
      */
     public static FromClause.FromProduct product(FromClause first, FromClause second, FromClause... rest) {
-        java.util.List<FromClause> items = new java.util.ArrayList<>();
+        List<FromClause> items = new ArrayList<>();
         items.add(first);
         items.add(second);
-        java.util.Collections.addAll(items, rest);
+        Collections.addAll(items, rest);
         return new FromClause.FromProduct(items);
     }
 }

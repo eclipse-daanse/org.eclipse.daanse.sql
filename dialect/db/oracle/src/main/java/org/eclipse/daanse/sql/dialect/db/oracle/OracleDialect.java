@@ -21,21 +21,25 @@
  */
 package org.eclipse.daanse.sql.dialect.db.oracle;
 
+import java.sql.JDBCType;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
-
+import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger;
@@ -43,6 +47,7 @@ import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
@@ -102,7 +107,7 @@ public class OracleDialect extends AbstractJdbcDialect {
      */
     @Override
     public String nativeType(ColumnMetaData meta) {
-        java.sql.JDBCType type = meta.dataType();
+        JDBCType type = meta.dataType();
         if (type == null) {
             return super.nativeType(meta);
         }
@@ -125,7 +130,7 @@ public class OracleDialect extends AbstractJdbcDialect {
         if (TIMESTAMP_WITH_TIME_ZONE.matcher(name).matches()) {
             return name;
         }
-        java.util.OptionalInt fraction = meta.decimalDigits();
+        OptionalInt fraction = meta.decimalDigits();
         return fraction.isPresent() && fraction.getAsInt() >= 0 && fraction.getAsInt() <= 9
                 ? "TIMESTAMP(" + fraction.getAsInt() + ") WITH TIME ZONE"
                 : "TIMESTAMP WITH TIME ZONE";
@@ -141,21 +146,21 @@ public class OracleDialect extends AbstractJdbcDialect {
      * Oracle has no VARBINARY: {@code ORA-00902 invalid datatype}.
      */
     @Override
-    public String binaryTypeName(java.util.OptionalInt size) {
+    public String binaryTypeName(OptionalInt size) {
         return size.isPresent() && size.getAsInt() > 0 && size.getAsInt() <= MAX_RAW ? "RAW(" + size.getAsInt() + ")"
                 : "BLOB";
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator cachedMergeGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
     private volatile ReturningGenerator cachedReturningGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public OracleDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public OracleDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public OracleDialect(DialectInitData init) {
         super(init);
     }
 
@@ -175,18 +180,18 @@ public class OracleDialect extends AbstractJdbcDialect {
      * {@code MERGE INTO target USING ... ON ... WHEN MATCHED ... WHEN NOT MATCHED ...}.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator mergeGenerator() {
+    public MergeGenerator mergeGenerator() {
         var local = cachedMergeGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator() {
+        local = new MergeGenerator() {
             @Override
             public boolean supportsMerge() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> upsert(UpsertSpec spec, java.util.List<String> values) {
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
                 if (values == null || values.size() != spec.insertColumns().size()) {
                     throw new IllegalArgumentException("values must match insertColumns in length");
                 }
@@ -224,7 +229,7 @@ public class OracleDialect extends AbstractJdbcDialect {
                     sb.append("S.").append(quoteIdentifier(spec.insertColumns().get(i)));
                 }
                 sb.append(")");
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;
@@ -531,7 +536,7 @@ public class OracleDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         StringBuilder buf = new StringBuilder(64);
         StringBuilder result = switch (operation) {
         case AND -> buf.append("BIT_AND_AGG(").append(operand).append(")");
@@ -540,7 +545,7 @@ public class OracleDialect extends AbstractJdbcDialect {
         case NAND, NOR, NXOR ->
             throw new UnsupportedOperationException("Oracle does not support " + operation + " bit aggregation");
         };
-        return java.util.Optional.of(result.toString());
+        return Optional.of(result.toString());
     }
 
     @Override
@@ -552,16 +557,16 @@ public class OracleDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_DISC", percentile, desc, tableName, columnName)).toString());
     }
 
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_CONT", percentile, desc, tableName, columnName)).toString());
     }
 
@@ -576,7 +581,7 @@ public class OracleDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         StringBuilder buf = new StringBuilder(64);
         buf.append("LISTAGG");
@@ -611,7 +616,7 @@ public class OracleDialect extends AbstractJdbcDialect {
         // LISTAGG(ID, ', ') WITHIN GROUP (ORDER BY ID) OVER (ORDER BY ID)
         // LISTAGG(ID, ';' ON OVERFLOW TRUNCATE 'etc' WITHOUT COUNT) WITHIN GROUP (ORDER
         // BY ID)
-        return java.util.Optional.of((buf).toString());
+        return Optional.of((buf).toString());
     }
 
     /**
@@ -619,9 +624,9 @@ public class OracleDialect extends AbstractJdbcDialect {
      * a grouped query, not over the rows of one group, so it is no answer either (V-82). The measure is refused.
      */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     @Override
@@ -654,10 +659,10 @@ public class OracleDialect extends AbstractJdbcDialect {
 
     @Override
     public String createTriggerUsingProcedure(String triggerName, String schemaName,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming timing,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
-            org.eclipse.daanse.sql.model.schema.TableReference table,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition,
+            Trigger.TriggerTiming timing,
+            Trigger.TriggerEvent event,
+            TableReference table,
+            Trigger.TriggerScope scope, String whenCondition,
             String procedureName) {
         if (timing == TriggerTiming.COMPOUND) {
             throw new UnsupportedOperationException("The body of the compound trigger " + triggerName
@@ -714,8 +719,8 @@ public class OracleDialect extends AbstractJdbcDialect {
      * A foreign key as Oracle takes it, both after {@code ALTER TABLE ... ADD} and in {@code CREATE TABLE}.
      */
     @Override
-    public String foreignKeyClause(String constraintName, java.util.List<String> fkColumns,
-            TableReference referencedTable, java.util.List<String> referencedColumns, String onDelete,
+    public String foreignKeyClause(String constraintName, List<String> fkColumns,
+            TableReference referencedTable, List<String> referencedColumns, String onDelete,
             String onUpdate) {
         StringBuilder sb = new StringBuilder("CONSTRAINT ").append(quoteIdentifier(constraintName));
         sb.append(" FOREIGN KEY (");
@@ -739,7 +744,7 @@ public class OracleDialect extends AbstractJdbcDialect {
      */
     @Override
     public String alterTableAddColumn(TableReference table,
-            org.eclipse.daanse.sql.model.schema.ColumnDefinition column) {
+            ColumnDefinition column) {
         StringBuilder sb = new StringBuilder("ALTER TABLE ");
         sb.append(qualified(table));
         sb.append(" ADD ");

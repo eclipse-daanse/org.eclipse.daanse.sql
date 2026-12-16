@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
@@ -1106,8 +1107,8 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
      * {@code plpgsql}, {@code plsql}, {@code tsql}); empty where it writes no routines. A routine whose
      * body is in another language is not written.
      */
-    default java.util.Set<String> routineLanguages() {
-        return java.util.Set.of();
+    default Set<String> routineLanguages() {
+        return Set.of();
     }
 
     /**
@@ -1198,8 +1199,8 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
         return comment == null ? "NULL" : "'" + comment.replace("'", "''") + "'";
     }
 
-    default java.util.List<String> dropTriggerOnTable(String triggerName, TableReference table, boolean ifExists) {
-        return java.util.List.of(dropTrigger(triggerName, ifExists));
+    default List<String> dropTriggerOnTable(String triggerName, TableReference table, boolean ifExists) {
+        return List.of(dropTrigger(triggerName, ifExists));
     }
 
     /** {@code DROP TRIGGER [IF EXISTS] name}. */
@@ -1244,8 +1245,8 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
      * indexes exist — Derby's and PostgreSQL's statistics describe index
      * cardinalities.
      */
-    default java.util.Optional<String> analyzeSchema() {
-        return java.util.Optional.empty();
+    default Optional<String> analyzeSchema() {
+        return Optional.empty();
     }
 
     /**
@@ -1254,8 +1255,8 @@ public interface DdlGenerator extends IdentifierQuoter, DialectCapabilitiesProvi
      * PostgreSQL takes the table straight after the keyword, H2 wants
      * {@code TABLE} in between.
      */
-    default java.util.Optional<String> analyzeTable(TableReference table) {
-        return java.util.Optional.empty();
+    default Optional<String> analyzeTable(TableReference table) {
+        return Optional.empty();
     }
 
     /**
