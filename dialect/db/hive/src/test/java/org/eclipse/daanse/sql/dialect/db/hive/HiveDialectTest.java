@@ -18,7 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.Date;
 import java.sql.ResultSet;
+import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -90,7 +93,7 @@ class HiveDialectTest {
     @Test
     void testQuoteDateLiteral() {
         StringBuilder buf = new StringBuilder();
-        dialect.quoteDateLiteral(buf, java.sql.Date.valueOf("2024-01-15"));
+        dialect.quoteDateLiteral(buf, Date.valueOf("2024-01-15"));
         assertEquals("'2024-01-15'", buf.toString());
     }
 
@@ -131,8 +134,8 @@ class HiveDialectTest {
     @Test
     void testGenerateInline() {
         String sql = dialect
-                .generateInline(java.util.List.of("c1"), java.util.List.of("String"),
-                        java.util.List.<String[]>of(new String[] { "a" }))
+                .generateInline(List.of("c1"), List.of("String"),
+                        List.<String[]>of(new String[] { "a" }))
                 .toString();
         assertTrue(sql.startsWith("select * from ("));
         assertTrue(sql.endsWith(") x limit 1"));
@@ -143,8 +146,8 @@ class HiveDialectTest {
     @Test
     void has_no_users() {
         assertFalse(dialect.supportsUsers());
-        assertEquals(java.util.Optional.empty(), dialect.createUser("u", false));
-        assertEquals(java.util.Optional.empty(), dialect.dropUser("u", true));
+        assertEquals(Optional.empty(), dialect.createUser("u", false));
+        assertEquals(Optional.empty(), dialect.dropUser("u", true));
     }
 
     /** HiveQL reads a string literal with C-style escapes: a quote or backslash ends no string. */

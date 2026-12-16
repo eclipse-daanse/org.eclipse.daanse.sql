@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+
+import java.util.List;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.model.type.Datatype;
 import org.eclipse.daanse.sql.dialect.db.common.AnsiDialect;
@@ -70,11 +72,11 @@ class RendererHardeningTest {
         q.project(Expressions.column(c, "id"), BestFitColumnType.INT);
         // Tuples are built child-first: most specific column first.
         q.where(Predicates.inTuple(
-                java.util.List.of(Expressions.column(c, "state"), Expressions.column(c, "country")),
-                java.util.List.of(
-                        java.util.List.of(Expressions.literal("CA", Datatype.VARCHAR),
+                List.of(Expressions.column(c, "state"), Expressions.column(c, "country")),
+                List.of(
+                        List.of(Expressions.literal("CA", Datatype.VARCHAR),
                                 Expressions.literal("USA", Datatype.VARCHAR)),
-                        java.util.List.of(Expressions.literal("WA", Datatype.VARCHAR),
+                        List.of(Expressions.literal("WA", Datatype.VARCHAR),
                                 Expressions.literal("USA", Datatype.VARCHAR)))));
         // A dialect that supports multi-value IN (MySQL) renders the row-value IN in tuple order ...
         String mysqlSql = new DialectSqlRenderer(new MySqlDialect()).render(q.build()).sql();
@@ -110,7 +112,7 @@ class RendererHardeningTest {
         q.from(From.table("orders", o));
         // CASE WHEN qty > 100 THEN 'bulk' ELSE 'normal' END
         q.project(Expressions.caseExpr(
-                java.util.List.of(Expressions.when(
+                List.of(Expressions.when(
                         Predicates.gt(Expressions.column(o, "qty"), Expressions.literal(100, Datatype.INTEGER)),
                         Expressions.literal("bulk", Datatype.VARCHAR))),
                 Expressions.literal("normal", Datatype.VARCHAR)), BestFitColumnType.STRING);

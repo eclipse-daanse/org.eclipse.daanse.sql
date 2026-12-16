@@ -31,6 +31,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +52,7 @@ class MySqlDialect3Test {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("MYSQL");
         when(metaData.getDatabaseProductVersion()).thenReturn("5.0");
-        dialect = new MySqlDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+        dialect = new MySqlDialect(DialectInitData.fromConnection(connection));
         buf = new StringBuilder();
     }
 

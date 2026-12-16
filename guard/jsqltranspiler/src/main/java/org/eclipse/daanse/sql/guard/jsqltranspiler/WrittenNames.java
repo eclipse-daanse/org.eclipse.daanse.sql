@@ -12,6 +12,7 @@
  */
 package org.eclipse.daanse.sql.guard.jsqltranspiler;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -93,7 +94,7 @@ final class WrittenNames {
                 if (alias.getAliasColumns() != null) {
                     List<Alias.AliasColumn> columns = alias.getAliasColumns().stream()
                             .map(c -> new Alias.AliasColumn(aliasName(c.name, dialect), c.colDataType)).toList();
-                    alias.setAliasColumns(new java.util.ArrayList<>(columns));
+                    alias.setAliasColumns(new ArrayList<>(columns));
                 }
             } else if (node instanceof Join join && join.getUsingColumns() != null) {
                 for (Column column : join.getUsingColumns()) {
@@ -130,7 +131,7 @@ final class WrittenNames {
     }
 
     private static List<Object> columnsQualifiedByAName(Statement statement) {
-        List<Object> columns = new java.util.ArrayList<>();
+        List<Object> columns = new ArrayList<>();
         AstWalk.walk(statement, node -> {
             if (node instanceof Column column && column.getTable() != null && column.getTable().getName() != null
                     && column.getTable().getSchemaName() == null) {

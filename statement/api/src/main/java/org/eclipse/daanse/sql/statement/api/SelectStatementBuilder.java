@@ -14,9 +14,13 @@
 package org.eclipse.daanse.sql.statement.api;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
@@ -61,7 +65,7 @@ public final class SelectStatementBuilder {
     private final List<GroupBy.GroupingSet> groupingSets = new ArrayList<>();
     private final List<GroupBy.GroupingFunction> groupingFunctions = new ArrayList<>();
     private boolean completeNonAggregatesGroupBy;
-    private final java.util.Set<Integer> groupByCompletionExempt = new java.util.HashSet<>();
+    private final Set<Integer> groupByCompletionExempt = new HashSet<>();
     private final List<Predicate> having = new ArrayList<>();
     private final List<OrderKey> orderKeys = new ArrayList<>();
     private RowLimit rowLimit;
@@ -72,7 +76,7 @@ public final class SelectStatementBuilder {
      * Identity-keyed so structurally-equal predicates (and the pushed-down join
      * ONs) don't collide.
      */
-    private final java.util.Map<Predicate, String> filterComments = new java.util.IdentityHashMap<>();
+    private final Map<Predicate, String> filterComments = new IdentityHashMap<>();
 
     private SelectStatementBuilder() {
     }
@@ -297,7 +301,7 @@ public final class SelectStatementBuilder {
                 List.copyOf(groupingFunctions), completeNonAggregatesGroupBy);
         List<Projection> finalProjections = projections;
         if (!groupByCompletionExempt.isEmpty()) {
-            finalProjections = new java.util.ArrayList<>(projections.size());
+            finalProjections = new ArrayList<>(projections.size());
             for (int i = 0; i < projections.size(); i++) {
                 Projection p = projections.get(i);
                 finalProjections.add(groupByCompletionExempt.contains(i)
@@ -307,7 +311,7 @@ public final class SelectStatementBuilder {
         }
         return new SelectStatement(distinct, List.copyOf(finalProjections), Optional.ofNullable(from), List.copyOf(filters),
                 groupBy, List.copyOf(having), List.copyOf(orderKeys), Optional.ofNullable(rowLimit),
-                Optional.ofNullable(headerComment), new java.util.IdentityHashMap<>(filterComments),
+                Optional.ofNullable(headerComment), new IdentityHashMap<>(filterComments),
                 Optional.ofNullable(footerComment), List.copyOf(statementHints));
     }
 }

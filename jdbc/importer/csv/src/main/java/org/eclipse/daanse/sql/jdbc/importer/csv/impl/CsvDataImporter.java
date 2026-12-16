@@ -19,9 +19,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchEvent.Kind;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.Date;
 import java.sql.JDBCType;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
@@ -36,6 +38,7 @@ import javax.sql.DataSource;
 import org.eclipse.daanse.io.fs.watcher.api.EventKind;
 import org.eclipse.daanse.io.fs.watcher.api.FileSystemWatcherListener;
 import org.eclipse.daanse.io.fs.watcher.api.propertytypes.FileSystemWatcherListenerProperties;
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
 import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
@@ -128,7 +131,7 @@ public class CsvDataImporter implements FileSystemWatcherListener {
         this.config = config;
         metaInfo = databaseService.createMetaInfo(dataSource);
         dialect = dialectFactory.createDialect(
-                org.eclipse.daanse.sql.dialect.api.DialectInitData.fromDataSource(dataSource));
+                DialectInitData.fromDataSource(dataSource));
     }
 
     @Deactivate
@@ -246,9 +249,9 @@ public class CsvDataImporter implements FileSystemWatcherListener {
      * names none). The name is escaped for the metadata pattern: an underscore would match any character.
      */
     static boolean exists(Connection connection, TableReference table) throws SQLException {
-        java.sql.DatabaseMetaData meta = connection.getMetaData();
+        DatabaseMetaData meta = connection.getMetaData();
         String schema = table.schema().map(SchemaReference::name).orElse(connection.getSchema());
-        try (java.sql.ResultSet tables = meta.getTables(null, pattern(schema, meta), pattern(table.name(), meta), null)) {
+        try (ResultSet tables = meta.getTables(null, pattern(schema, meta), pattern(table.name(), meta), null)) {
             while (tables.next()) {
                 if (table.name().equals(tables.getString("TABLE_NAME"))
                         && (schema == null || schema.equals(tables.getString("TABLE_SCHEM")))) {
@@ -259,7 +262,7 @@ public class CsvDataImporter implements FileSystemWatcherListener {
         return false;
     }
 
-    private static String pattern(String name, java.sql.DatabaseMetaData meta) throws SQLException {
+    private static String pattern(String name, DatabaseMetaData meta) throws SQLException {
         if (name == null) {
             return null;
         }
@@ -455,7 +458,7 @@ public class CsvDataImporter implements FileSystemWatcherListener {
         }
 
         return new ColumnMetaDataRecord(jdbcType, jdbcType.getName(), columnSize, decimalDigits, OptionalInt.empty(), ColumnMetaData.Nullability.NULLABLE, OptionalInt.empty(),
-                java.util.Optional.empty(), java.util.Optional.empty(),
+                Optional.empty(), Optional.empty(),
                 ColumnMetaData.AutoIncrement.NO, ColumnMetaData.GeneratedColumn.NO);
     }
 

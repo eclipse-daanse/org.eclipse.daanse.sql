@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,7 +42,7 @@ class AbstractJdbcDialectTest {
     private static final String BOOLEAN_LITERAL_ZERO = "0";
 
     private AbstractJdbcDialect jdbcDialect = new AbstractJdbcDialect(
-            org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults()) {
+            DialectInitData.ansiDefaults()) {
 
         @Override
         public String name() {

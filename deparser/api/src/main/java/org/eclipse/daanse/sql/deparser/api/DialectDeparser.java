@@ -13,6 +13,7 @@
  */
 package org.eclipse.daanse.sql.deparser.api;
 
+import net.sf.jsqlparser.statement.Statement;
 import org.eclipse.daanse.sql.dialect.api.Dialect;
 
 /**
@@ -27,5 +28,5 @@ public interface DialectDeparser {
      * @param dialect   the database dialect to use for SQL generation
      * @return the generated SQL string
      */
-    String deparse(net.sf.jsqlparser.statement.Statement statement, Dialect dialect);
+    String deparse(Statement statement, Dialect dialect);
 }

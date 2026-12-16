@@ -30,6 +30,7 @@ import org.eclipse.daanse.sql.statement.api.InsertStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.Predicates;
 import org.eclipse.daanse.sql.statement.api.SelectStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.WithStatementBuilder;
+import org.eclipse.daanse.sql.statement.api.expression.SqlExpression;
 import org.eclipse.daanse.sql.statement.api.model.ColumnAlias;
 import org.eclipse.daanse.sql.statement.api.model.ProjectionRef;
 import org.eclipse.daanse.sql.statement.api.model.SetOperation;
@@ -144,15 +145,15 @@ class RecursiveCteTest {
         }
     }
 
-    private static org.eclipse.daanse.sql.statement.api.expression.SqlExpression i(int v) {
+    private static SqlExpression i(int v) {
         return Expressions.literal(v, Datatype.INTEGER);
     }
 
-    private static org.eclipse.daanse.sql.statement.api.expression.SqlExpression nul() {
+    private static SqlExpression nul() {
         return Expressions.literal(null, Datatype.INTEGER);
     }
 
-    private static org.eclipse.daanse.sql.statement.api.expression.SqlExpression str(String v) {
+    private static SqlExpression str(String v) {
         return Expressions.literal(v, Datatype.VARCHAR);
     }
 }

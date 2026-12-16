@@ -22,6 +22,7 @@ import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
+import org.junit.jupiter.api.Assertions;
 import org.eclipse.daanse.sql.dialect.api.Dialect;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator;
 import org.eclipse.daanse.sql.dialect.db.common.AnsiDialect;
@@ -232,9 +233,9 @@ class DialectDdlOfflineTest {
 
     @Test
     void sequence_definition_rejects_blank_name() {
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        Assertions.assertThrows(IllegalArgumentException.class,
                 () -> DdlGenerator.SequenceDefinition.of(""));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        Assertions.assertThrows(IllegalArgumentException.class,
                 () -> DdlGenerator.SequenceDefinition.of(null));
     }
 

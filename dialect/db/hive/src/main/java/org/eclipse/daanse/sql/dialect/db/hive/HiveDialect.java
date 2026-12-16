@@ -12,11 +12,12 @@
  *   Stefan Bischof (bipolis.org) - initial
  */
 package org.eclipse.daanse.sql.dialect.db.hive;
-
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
@@ -138,12 +139,12 @@ public class HiveDialect extends AbstractJdbcDialect {
 
     /** {@code ALTER TABLE t SET TBLPROPERTIES ('comment' = '…')}; {@code null} clears it. */
     @Override
-    public java.util.Optional<String> commentOnTable(TableReference table, String comment) {
+    public Optional<String> commentOnTable(TableReference table, String comment) {
         if (TableReference.TYPE_VIEW.equals(table.type())) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         String s = comment == null ? "" : comment;
-        return java.util.Optional.of("ALTER TABLE " + qualified(table) + " SET TBLPROPERTIES ('comment' = '"
+        return Optional.of("ALTER TABLE " + qualified(table) + " SET TBLPROPERTIES ('comment' = '"
                 + s.replace("\\", "\\\\").replace("'", "\\'") + "')");
     }
 
@@ -152,9 +153,9 @@ public class HiveDialect extends AbstractJdbcDialect {
      * the full column type — not supported here.
      */
     @Override
-    public java.util.Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
-            org.eclipse.daanse.sql.model.schema.ColumnMetaData currentMeta) {
-        return java.util.Optional.empty();
+    public Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
+            ColumnMetaData currentMeta) {
+        return Optional.empty();
     }
 
     /** Hive has no named table constraints; the primary key stays unnamed. */
@@ -171,12 +172,12 @@ public class HiveDialect extends AbstractJdbcDialect {
 
     /** Hive, and Impala, which takes its spelling, has no {@code IF [NOT] EXISTS} for a role; it is left out. */
     @Override
-    public java.util.Optional<String> createRole(String roleName, boolean ifNotExists) {
+    public Optional<String> createRole(String roleName, boolean ifNotExists) {
         return super.createRole(roleName, false);
     }
 
     @Override
-    public java.util.Optional<String> dropRole(String roleName, boolean ifExists) {
+    public Optional<String> dropRole(String roleName, boolean ifExists) {
         return super.dropRole(roleName, false);
     }
 }

@@ -9,15 +9,22 @@
  */
 package org.eclipse.daanse.sql.dialect.db.oracle;
 
+import java.io.PrintWriter;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Logger;
 
 import javax.sql.DataSource;
 
+import org.eclipse.daanse.sql.dialect.db.oracle.metadata.OracleMetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.DatabaseService;
+import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
 import org.eclipse.daanse.sql.jdbc.impl.DatabaseServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -67,13 +74,13 @@ class OracleInitMetaInfoLatencyTest {
 
     private void runMetaInfo(DataSource ds) throws SQLException {
         try (Connection c = ds.getConnection()) {
-            service.createMetaInfo(c, new org.eclipse.daanse.sql.dialect.db.oracle.metadata.OracleMetadataProvider(
-                    org.eclipse.daanse.sql.jdbc.api.MetadataScope.USER));
+            service.createMetaInfo(c, new OracleMetadataProvider(
+                    MetadataScope.USER));
         }
     }
 
     private DataSource ds() {
-        return new javax.sql.DataSource() {
+        return new DataSource() {
             @Override
             public Connection getConnection() throws SQLException {
                 return DriverManager.getConnection(jdbcUrl, "rt", "rt");
@@ -85,12 +92,12 @@ class OracleInitMetaInfoLatencyTest {
             }
 
             @Override
-            public java.io.PrintWriter getLogWriter() {
+            public PrintWriter getLogWriter() {
                 return null;
             }
 
             @Override
-            public void setLogWriter(java.io.PrintWriter w) {
+            public void setLogWriter(PrintWriter w) {
             }
 
             @Override
@@ -103,7 +110,7 @@ class OracleInitMetaInfoLatencyTest {
             }
 
             @Override
-            public java.util.logging.Logger getParentLogger() {
+            public Logger getParentLogger() {
                 return null;
             }
 
@@ -130,10 +137,10 @@ class OracleInitMetaInfoLatencyTest {
             md.isReadOnly();
             md.getMaxColumnNameLength();
             md.getSQLKeywords();
-            for (int t : new int[] { java.sql.ResultSet.TYPE_FORWARD_ONLY, java.sql.ResultSet.TYPE_SCROLL_INSENSITIVE,
-                    java.sql.ResultSet.TYPE_SCROLL_SENSITIVE }) {
-                for (int conc : new int[] { java.sql.ResultSet.CONCUR_READ_ONLY,
-                        java.sql.ResultSet.CONCUR_UPDATABLE }) {
+            for (int t : new int[] { ResultSet.TYPE_FORWARD_ONLY, ResultSet.TYPE_SCROLL_INSENSITIVE,
+                    ResultSet.TYPE_SCROLL_SENSITIVE }) {
+                for (int conc : new int[] { ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CONCUR_UPDATABLE }) {
                     md.supportsResultSetConcurrency(t, conc);
                 }
             }
@@ -161,9 +168,9 @@ class OracleInitMetaInfoLatencyTest {
         try (Connection c = DriverManager.getConnection(jdbcUrl, "rt", "rt")) {
             // Collect first, then drop — Oracle stream-closes quickly when DDL runs on
             // the same connection mid-iteration.
-            java.util.List<String> tables = new java.util.ArrayList<>();
+            List<String> tables = new ArrayList<>();
             try (Statement s2 = c.createStatement();
-                    java.sql.ResultSet rs = s2.executeQuery("SELECT table_name FROM user_tables")) {
+                    ResultSet rs = s2.executeQuery("SELECT table_name FROM user_tables")) {
                 while (rs.next())
                     tables.add(rs.getString(1));
             }

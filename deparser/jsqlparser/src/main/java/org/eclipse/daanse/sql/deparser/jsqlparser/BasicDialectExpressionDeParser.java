@@ -17,8 +17,10 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
 import org.eclipse.daanse.sql.dialect.api.IdentifierQuotingPolicy;
@@ -191,7 +193,7 @@ public class BasicDialectExpressionDeParser extends ExpressionDeParser {
 
     @Override
     public <S> StringBuilder visit(KeepExpression keep, S context) {
-        builder.append("KEEP (").append(keep.getName().toUpperCase(java.util.Locale.ROOT)).append(' ')
+        builder.append("KEEP (").append(keep.getName().toUpperCase(Locale.ROOT)).append(' ')
                 .append(keep.isFirst() ? "FIRST" : "LAST").append(" ORDER BY ");
         orderBy(keep.getOrderByElements(), context);
         builder.append(')');
@@ -219,7 +221,7 @@ public class BasicDialectExpressionDeParser extends ExpressionDeParser {
     @Override
     public <S> StringBuilder visit(FullTextSearch search, S context) {
         builder.append("MATCH (");
-        Iterator<net.sf.jsqlparser.schema.Column> columns = search.getMatchColumns().iterator();
+        Iterator<Column> columns = search.getMatchColumns().iterator();
         while (columns.hasNext()) {
             columns.next().accept(this, context);
             if (columns.hasNext()) {
@@ -287,7 +289,7 @@ public class BasicDialectExpressionDeParser extends ExpressionDeParser {
         }
     }
 
-    private static final java.util.regex.Pattern PLAIN_IDENTIFIER = java.util.regex.Pattern
+    private static final Pattern PLAIN_IDENTIFIER = Pattern
             .compile("[A-Za-z_][A-Za-z0-9_$]*");
 
     /**

@@ -22,13 +22,19 @@
 
 package org.eclipse.daanse.sql.dialect.db.postgresql;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.DialectVersion;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+
+import java.sql.JDBCType;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,7 +43,10 @@ import java.util.stream.Collectors;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
-
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
@@ -47,6 +56,7 @@ import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
+import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 
@@ -79,8 +89,8 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
      * bytes and are {@code BYTEA}; PostgreSQL knows no {@code VARBINARY}.
      */
     @Override
-    public String nativeType(org.eclipse.daanse.sql.model.schema.ColumnMetaData meta) {
-        java.sql.JDBCType type = meta.dataType();
+    public String nativeType(ColumnMetaData meta) {
+        JDBCType type = meta.dataType();
         if (type == null) {
             return super.nativeType(meta);
         }
@@ -98,17 +108,17 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     // Lazy-initialized generator caches — built on first call. Stateless
     // implementations that capture the dialect's quoter / version, so safe
     // to memoize for the dialect's lifetime.
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator cachedPaginationGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator cachedReturningGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator cachedMergeGenerator;
+    private volatile PaginationGenerator cachedPaginationGenerator;
+    private volatile ReturningGenerator cachedReturningGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public PostgreSqlDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — preferred path. */
-    public PostgreSqlDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public PostgreSqlDialect(DialectInitData init) {
         super(init);
     }
 
@@ -128,7 +138,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
 
     @Override
     public boolean supportsCreateOrReplaceTrigger() {
-        if (org.eclipse.daanse.sql.dialect.api.DialectVersion.UNKNOWN.equals(dialectVersion)) {
+        if (DialectVersion.UNKNOWN.equals(dialectVersion)) {
             return true;
         }
         return dialectVersion.atLeast(14, 0);
@@ -136,13 +146,13 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
 
     /** PostgreSQL: {@code LIMIT n OFFSET m} — both clauses optional. */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
         var local = cachedPaginationGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+        local = new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 StringBuilder sb = new StringBuilder();
                 limit.ifPresent(l -> {
                     if (l < 0)
@@ -185,22 +195,22 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
 
     /** PostgreSQL: {@code RETURNING col, col, ...} — supported since 8.2. */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator returningGenerator() {
+    public ReturningGenerator returningGenerator() {
         var local = cachedReturningGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator() {
+        local = new ReturningGenerator() {
             @Override
             public boolean supportsReturning() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> returning(java.util.List<String> columns) {
+            public Optional<String> returning(List<String> columns) {
                 if (columns == null || columns.isEmpty())
-                    return java.util.Optional.empty();
+                    return Optional.empty();
                 if (columns.size() == 1 && "*".equals(columns.get(0))) {
-                    return java.util.Optional.of(" RETURNING *");
+                    return Optional.of(" RETURNING *");
                 }
                 StringBuilder sb = new StringBuilder(" RETURNING ");
                 boolean first = true;
@@ -210,7 +220,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
                     sb.append(quoteIdentifier(c));
                     first = false;
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedReturningGenerator = local;
@@ -218,7 +228,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator mergeGenerator() {
+    public MergeGenerator mergeGenerator() {
         var local = cachedMergeGenerator;
         if (local != null)
             return local;
@@ -227,14 +237,14 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
             cachedMergeGenerator = local;
             return local;
         }
-        local = new org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator() {
+        local = new MergeGenerator() {
             @Override
             public boolean supportsMerge() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> upsert(UpsertSpec spec, java.util.List<String> values) {
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
                 if (values == null || values.size() != spec.insertColumns().size()) {
                     throw new IllegalArgumentException("values must match insertColumns in length");
                 }
@@ -261,7 +271,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
                         first = false;
                     }
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;
@@ -292,10 +302,10 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
      */
     @Override
     public String createTriggerUsingProcedure(String triggerName, String schemaName,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming timing,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
-            org.eclipse.daanse.sql.model.schema.TableReference table,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition,
+            Trigger.TriggerTiming timing,
+            Trigger.TriggerEvent event,
+            TableReference table,
+            Trigger.TriggerScope scope, String whenCondition,
             String procedureName) {
         String qualified = schemaName != null && !schemaName.isBlank()
                 ? quoteIdentifier(schemaName, procedureName).toString()
@@ -315,15 +325,15 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.List<String> dropTriggerOnTable(String triggerName,
-            org.eclipse.daanse.sql.model.schema.TableReference table, boolean ifExists) {
+    public List<String> dropTriggerOnTable(String triggerName,
+            TableReference table, boolean ifExists) {
         StringBuilder sb = new StringBuilder("DROP TRIGGER ");
         if (ifExists)
             sb.append("IF EXISTS ");
         sb.append(quoteIdentifier(triggerName));
         if (table != null)
             sb.append(" ON ").append(qualified(table));
-        return java.util.List.of(sb.toString());
+        return List.of(sb.toString());
     }
 
     /**
@@ -430,19 +440,19 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
      * two queries ran into their timeout without it.
      */
     @Override
-    public java.util.Optional<String> analyzeSchema() {
-        return java.util.Optional.of("ANALYZE");
+    public Optional<String> analyzeSchema() {
+        return Optional.of("ANALYZE");
     }
 
     /** {@code ANALYZE <table>}. */
     @Override
-    public java.util.Optional<String> analyzeTable(org.eclipse.daanse.sql.model.schema.TableReference table) {
-        return java.util.Optional.of("ANALYZE " + qualified(table));
+    public Optional<String> analyzeTable(TableReference table) {
+        return Optional.of("ANALYZE " + qualified(table));
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.LOWER;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.LOWER;
     }
 
     @Override
@@ -468,7 +478,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
      * DuckDB does, so that both write the same list.
      */
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         boolean ordered = columns != null && !columns.isEmpty();
         StringBuilder buf = new StringBuilder(64).append("STRING_AGG(");
@@ -480,7 +490,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
         if (ordered) {
             buf.append(" ORDER BY ").append(buildOrderedColumnsClause(columns));
         }
-        return java.util.Optional.of(buf.append(')').toString());
+        return Optional.of(buf.append(')').toString());
     }
 
     @Override
@@ -491,9 +501,9 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     // Unified BitOperation methods
 
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         if (!supportsBitAggregation(operation)) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         StringBuilder buf = new StringBuilder(64);
         StringBuilder result = switch (operation) {
@@ -507,7 +517,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
         case NOR -> buf.append("~(bit_or(").append(operand).append("))");
         case NXOR -> buf.append("~(bit_xor(").append(operand).append("))");
         };
-        return java.util.Optional.of(result.toString());
+        return Optional.of(result.toString());
     }
 
     /**
@@ -523,30 +533,30 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileDisc()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_DISC", percentile, desc, tableName, columnName)).toString());
     }
 
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
         if (!supportsPercentileCont()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional
+        return Optional
                 .of((buildPercentileFunction("PERCENTILE_CONT", percentile, desc, tableName, columnName)).toString());
     }
 
     /** The n-th value of the group's rows in their order: an ordered array, its n-th element (V-82). */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.of(buildNthValueOfArray("ARRAY_AGG", operand, ignoreNulls, columns, "(",
+        return Optional.of(buildNthValueOfArray("ARRAY_AGG", operand, ignoreNulls, columns, "(",
                 ")[" + AggregationGenerator.nthIndex(n) + "]").toString());
     }
 
@@ -572,11 +582,11 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
 
 
     @Override
-    public StringBuilder generateKnownFunction(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction function,
-            java.util.List<? extends CharSequence> arguments) {
+    public StringBuilder generateKnownFunction(KnownFunction function,
+            List<? extends CharSequence> arguments) {
         // make_date came with 9.4; before that the ISO text yyyy-mm-dd of the default is read as a date. A dialect
         // made without a connection knows no version and writes make_date.
-        if (function == org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.DATE_FROM_PARTS
+        if (function == KnownFunction.DATE_FROM_PARTS
                 && dialectVersion.isUnknownOrAtLeast(9, 4)) {
             if (arguments.size() != 3) {
                 throw new IllegalArgumentException("DATE_FROM_PARTS expects 3 argument(s), got " + arguments.size());
@@ -647,7 +657,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
      * the statement fails on an existing view, as the contract says.
      */
     @Override
-    public Optional<String> createMaterializedView(org.eclipse.daanse.sql.model.schema.TableReference view,
+    public Optional<String> createMaterializedView(TableReference view,
             String selectSql, boolean ifNotExists) {
         return super.createMaterializedView(view, selectSql, ifNotExists && dialectVersion.isUnknownOrAtLeast(9, 5));
     }

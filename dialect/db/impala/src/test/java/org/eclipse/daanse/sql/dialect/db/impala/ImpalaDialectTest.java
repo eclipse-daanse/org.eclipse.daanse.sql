@@ -166,7 +166,7 @@ class ImpalaDialectTest {
     @Test
     void has_no_users() {
         assertFalse(dialect.supportsUsers());
-        assertEquals(java.util.Optional.empty(), dialect.createUser("u", false));
-        assertEquals(java.util.Optional.empty(), dialect.dropUser("u", true));
+        assertEquals(Optional.empty(), dialect.createUser("u", false));
+        assertEquals(Optional.empty(), dialect.dropUser("u", true));
     }
 }

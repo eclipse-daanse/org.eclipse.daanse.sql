@@ -19,11 +19,19 @@
 package org.eclipse.daanse.sql.dialect.db.derby;
 
 import java.sql.Date;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
+import org.eclipse.daanse.sql.model.type.Datatype;
 
 /**
  * @author jhyde
@@ -46,13 +54,13 @@ public class DerbyDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public void quote(StringBuilder buf, Object value, org.eclipse.daanse.sql.model.type.Datatype datatype) {
+    public void quote(StringBuilder buf, Object value, Datatype datatype) {
         // Derby refuses an untyped null in a select list ("Syntax error: Encountered null"), as a union arm without a
         // column gives one (writeback view, database run 30.10.2026): a null of a known type is spelled typed, in a
         // type the union takes beside any column of its family. A text null stays untyped: VARCHAR is also the type a
         // null takes where nothing better is known (a CASE branch beside a quotient), and a typed one there clashes
         // ("Types 'VARCHAR' and 'DOUBLE' are not type compatible"), where Derby takes the untyped null
-        if (value == null && datatype != null && datatype != org.eclipse.daanse.sql.model.type.Datatype.VARCHAR) {
+        if (value == null && datatype != null && datatype != Datatype.VARCHAR) {
             buf.append("CAST(NULL AS ").append(switch (datatype) {
             case DOUBLE, FLOAT, REAL -> "DOUBLE";
             case BIGINT -> "BIGINT";
@@ -89,7 +97,7 @@ public class DerbyDialect extends AbstractJdbcDialect {
      * DAY(x), HOUR(x), MINUTE(x) and SECOND(x) take a part of a date or time.
      */
     @Override
-    public StringBuilder generateKnownFunction(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction function,
+    public StringBuilder generateKnownFunction(KnownFunction function,
             List<? extends CharSequence> arguments) {
         return switch (function) {
         case YEAR, MONTH, DAY, HOUR, MINUTE, SECOND -> arguments.size() == 1
@@ -117,14 +125,14 @@ public class DerbyDialect extends AbstractJdbcDialect {
 
     private StringBuilder padRight(List<? extends CharSequence> arguments) {
         if (arguments.size() != 2) {
-            return super.generateKnownFunction(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.PAD_RIGHT,
+            return super.generateKnownFunction(KnownFunction.PAD_RIGHT,
                     arguments);
         }
         int length;
         try {
             length = Integer.parseInt(arguments.get(1).toString().trim());
         } catch (NumberFormatException notALiteral) {
-            return super.generateKnownFunction(org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.PAD_RIGHT,
+            return super.generateKnownFunction(KnownFunction.PAD_RIGHT,
                     arguments);
         }
         return new StringBuilder("SUBSTR(").append(arguments.get(0)).append(" || '").append(" ".repeat(length))
@@ -139,11 +147,11 @@ public class DerbyDialect extends AbstractJdbcDialect {
 
     /** JDBC-free constructor for SQL generation. */
     public DerbyDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public DerbyDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public DerbyDialect(DialectInitData init) {
         super(init);
     }
 
@@ -211,7 +219,7 @@ public class DerbyDialect extends AbstractJdbcDialect {
 
     /** Derby has no {@code VARBINARY}: its variable binary is {@code VARCHAR (n) FOR BIT DATA}. */
     @Override
-    public String binaryTypeName(java.util.OptionalInt size) {
+    public String binaryTypeName(OptionalInt size) {
         return size.isPresent() && size.getAsInt() > 0 && size.getAsInt() <= MAX_BIT_DATA
                 ? "VARCHAR (" + size.getAsInt() + ") FOR BIT DATA" : "BLOB";
     }
@@ -239,7 +247,7 @@ public class DerbyDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    protected void quoteTimestampLiteral(StringBuilder buf, String value, java.sql.Timestamp timestamp) {
+    protected void quoteTimestampLiteral(StringBuilder buf, String value, Timestamp timestamp) {
         // Derby accepts TIMESTAMP('1997-01-01 00:00:00.0') but not the SQL:2003 literal
         buf.append("TIMESTAMP(");
         DialectUtil.singleQuoteString(value, buf);
@@ -249,7 +257,7 @@ public class DerbyDialect extends AbstractJdbcDialect {
     @Override
     public void quoteTimeLiteral(StringBuilder buf, String value) {
         try {
-            java.sql.Time.valueOf(value);
+            Time.valueOf(value);
         } catch (IllegalArgumentException ex) {
             throw new NumberFormatException("Illegal TIME literal:  " + value);
         }
@@ -366,14 +374,14 @@ public class DerbyDialect extends AbstractJdbcDialect {
 
     /** Derby cannot store comments on tables or columns. */
     @Override
-    public java.util.Optional<String> commentOnTable(TableReference table, String comment) {
-        return java.util.Optional.empty();
+    public Optional<String> commentOnTable(TableReference table, String comment) {
+        return Optional.empty();
     }
 
     @Override
-    public java.util.Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
-            org.eclipse.daanse.sql.model.schema.ColumnMetaData currentMeta) {
-        return java.util.Optional.empty();
+    public Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
+            ColumnMetaData currentMeta) {
+        return Optional.empty();
     }
 
     /** Derby keeps the order of each column of an index. */
@@ -399,12 +407,12 @@ public class DerbyDialect extends AbstractJdbcDialect {
 
     /** Derby has no {@code IF [NOT] EXISTS} for a role; it is left out. */
     @Override
-    public java.util.Optional<String> createRole(String roleName, boolean ifNotExists) {
+    public Optional<String> createRole(String roleName, boolean ifNotExists) {
         return super.createRole(roleName, false);
     }
 
     @Override
-    public java.util.Optional<String> dropRole(String roleName, boolean ifExists) {
+    public Optional<String> dropRole(String roleName, boolean ifExists) {
         return super.dropRole(roleName, false);
     }
 }

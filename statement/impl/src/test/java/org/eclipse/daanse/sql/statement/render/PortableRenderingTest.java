@@ -23,6 +23,7 @@ import org.eclipse.daanse.sql.statement.api.Expressions;
 import org.eclipse.daanse.sql.statement.api.From;
 import org.eclipse.daanse.sql.statement.api.SelectStatementBuilder;
 import org.eclipse.daanse.sql.statement.api.expression.SqlExpression;
+import org.eclipse.daanse.sql.statement.api.model.ColumnAlias;
 import org.eclipse.daanse.sql.statement.api.model.FromClause;
 import org.eclipse.daanse.sql.statement.api.model.TableAlias;
 import org.junit.jupiter.api.Test;
@@ -75,7 +76,7 @@ class PortableRenderingTest {
         AnsiDialect ansi = new AnsiDialect();
         SelectStatementBuilder inner = SelectStatementBuilder.create();
         inner.project(Expressions.column(TableAlias.of("t"), "x"), null,
-                org.eclipse.daanse.sql.statement.api.model.ColumnAlias.of("x"));
+                ColumnAlias.of("x"));
         inner.from(From.table("t", TableAlias.of("t")));
         FromClause.Aliased tree = From.subquery(inner.build(), TableAlias.of("v"));
         assertEquals("select \"v\".\"x\" as \"c0\" from (select own) as \"v\"", renderFrom(ansi,

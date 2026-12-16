@@ -14,9 +14,11 @@
 package org.eclipse.daanse.sql.statement.api;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.model.type.Datatype;
 import org.eclipse.daanse.sql.statement.api.expression.ArithmeticOperator;
 import org.eclipse.daanse.sql.statement.api.expression.Predicate;
@@ -49,7 +51,7 @@ public final class Expressions {
      * the given query alias. Only the column's {@code name()} is used; the
      * reference's own table is metadata and is <em>not</em> the in-query qualifier.
      */
-    public static SqlExpression column(TableAlias table, org.eclipse.daanse.sql.model.schema.ColumnReference column) {
+    public static SqlExpression column(TableAlias table, ColumnReference column) {
         return new SqlExpression.Column(Optional.of(table.name()), column.name());
     }
 
@@ -58,7 +60,7 @@ public final class Expressions {
      * {@link org.eclipse.daanse.sql.model.schema.ColumnReference} (uses
      * {@code name()} only).
      */
-    public static SqlExpression column(org.eclipse.daanse.sql.model.schema.ColumnReference column) {
+    public static SqlExpression column(ColumnReference column) {
         return new SqlExpression.Column(Optional.empty(), column.name());
     }
 
@@ -78,7 +80,7 @@ public final class Expressions {
      * differs per engine. The renderer resolves the {@code dialect-name -> SQL} map
      * (live dialect else {@code "generic"}).
      */
-    public static SqlExpression rawVariant(java.util.Map<String, String> byDialectName) {
+    public static SqlExpression rawVariant(Map<String, String> byDialectName) {
         return new SqlExpression.RawVariant(byDialectName);
     }
 
@@ -86,7 +88,7 @@ public final class Expressions {
      * An expression as a tree for every database, beside per-dialect texts that win where the live dialect has one
      * ({@link SqlExpression.Portable}).
      */
-    public static SqlExpression portable(SqlExpression tree, java.util.Map<String, String> byDialectName) {
+    public static SqlExpression portable(SqlExpression tree, Map<String, String> byDialectName) {
         return new SqlExpression.Portable(tree, byDialectName);
     }
 

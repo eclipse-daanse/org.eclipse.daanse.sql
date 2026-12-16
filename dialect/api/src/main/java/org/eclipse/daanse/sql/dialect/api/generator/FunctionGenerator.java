@@ -9,6 +9,8 @@
  */
 package org.eclipse.daanse.sql.dialect.api.generator;
 
+import java.util.List;
+
 public interface FunctionGenerator {
 
     /**
@@ -60,7 +62,7 @@ public interface FunctionGenerator {
      * @throws IllegalArgumentException if the argument count does not match the
      *                                  function's arity
      */
-    default StringBuilder generateKnownFunction(KnownFunction function, java.util.List<? extends CharSequence> arguments) {
+    default StringBuilder generateKnownFunction(KnownFunction function, List<? extends CharSequence> arguments) {
         return switch (function) {
         case SUBSTRING -> {
             checkArity(function, arguments, 2, 3);
@@ -171,7 +173,7 @@ public interface FunctionGenerator {
             // no standard function builds a date from its parts: the ISO text yyyy-mm-dd, which a database reads as a
             // date whatever its language, joined in this dialect's own spelling
             checkArity(function, arguments, 3, 3);
-            java.util.List<CharSequence> iso = java.util.List.of(
+            List<CharSequence> iso = List.of(
                     "CAST(" + arguments.get(0) + " AS VARCHAR(4))", "'-'",
                     "LPAD(CAST(" + arguments.get(1) + " AS VARCHAR(2)), 2, '0')", "'-'",
                     "LPAD(CAST(" + arguments.get(2) + " AS VARCHAR(2)), 2, '0')");
@@ -187,7 +189,7 @@ public interface FunctionGenerator {
      * @throws IllegalArgumentException if {@code arguments.size()} is outside
      *                                  {@code [min, max]}
      */
-    private static void checkArity(KnownFunction function, java.util.List<? extends CharSequence> arguments, int min,
+    private static void checkArity(KnownFunction function, List<? extends CharSequence> arguments, int min,
             int max) {
         int size = arguments.size();
         if (size < min || size > max) {

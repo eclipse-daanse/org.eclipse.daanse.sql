@@ -30,6 +30,7 @@ import org.eclipse.daanse.sql.dialect.db.postgresql.PostgreSqlDialect;
 import org.eclipse.daanse.sql.dialect.db.sqlite.SqliteDialect;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -47,7 +48,7 @@ class UserStatementsTest {
         }
     }
 
-    static Stream<org.junit.jupiter.params.provider.Arguments> dialects() {
+    static Stream<Arguments> dialects() {
         return Stream.of(
                 of("postgresql", new PostgreSqlDialect(), new Expected("CREATE USER \"u\"",
                         "DO $$ BEGIN CREATE USER \"u\"; EXCEPTION WHEN duplicate_object THEN NULL; END $$",
@@ -93,8 +94,8 @@ class UserStatementsTest {
         assertThat(ddl.dropUser("u", true)).isEqualTo(Optional.ofNullable(expected.dropIfExists()));
     }
 
-    private static org.junit.jupiter.params.provider.Arguments of(String name, Dialect dialect, Expected expected) {
-        return org.junit.jupiter.params.provider.Arguments.of(Named.of(name, dialect), expected);
+    private static Arguments of(String name, Dialect dialect, Expected expected) {
+        return Arguments.of(Named.of(name, dialect), expected);
     }
 
     private static DialectInitData version(int major, int minor) {

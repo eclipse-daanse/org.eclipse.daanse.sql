@@ -20,7 +20,9 @@ import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.dialect.db.common.AnsiDialect;
 import org.eclipse.daanse.sql.statement.api.Expressions;
 import org.eclipse.daanse.sql.statement.api.From;
+import org.eclipse.daanse.sql.statement.api.Predicates;
 import org.eclipse.daanse.sql.statement.api.SelectStatementBuilder;
+import org.eclipse.daanse.sql.statement.api.expression.ComparisonOperator;
 import org.eclipse.daanse.sql.statement.api.model.ColumnAlias;
 import org.eclipse.daanse.sql.statement.api.model.ProjectionRef;
 import org.eclipse.daanse.sql.statement.api.model.SelectStatement;
@@ -74,9 +76,9 @@ class DistinctCountSubqueryRewriteTest {
         TableAlias fact = TableAlias.of("fact");
         TableAlias dim = TableAlias.of("dim");
         q.from(From.table("fact", fact));
-        q.innerJoin(From.table("dim", dim), org.eclipse.daanse.sql.statement.api.Predicates.comparison(
+        q.innerJoin(From.table("dim", dim), Predicates.comparison(
                 Expressions.column(fact, "dim_id"),
-                org.eclipse.daanse.sql.statement.api.expression.ComparisonOperator.EQ,
+                ComparisonOperator.EQ,
                 Expressions.column(dim, "id")));
         ProjectionRef ref = q.project(Expressions.column(dim, "name"), BestFitColumnType.STRING);
         q.groupOn(ref);

@@ -53,6 +53,7 @@ import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
 import org.eclipse.daanse.sql.jdbc.api.schema.SequenceReference;
@@ -75,6 +76,7 @@ import org.eclipse.daanse.sql.jdbc.record.schema.PartitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PrimaryKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SequenceRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
@@ -420,7 +422,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
         if (raw == null) {
             return PartitionMethod.OTHER;
         }
-        return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
+        return switch (raw.toUpperCase(Locale.ROOT)) {
         case "RANGE", "RANGE COLUMNS" -> PartitionMethod.RANGE;
         case "LIST", "LIST COLUMNS" -> PartitionMethod.LIST;
         case "HASH" -> PartitionMethod.HASH;
@@ -1137,7 +1139,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new PrimaryKeyRecord(tableRef, colRefs, Optional.of(constraintName));
         }
     }
@@ -1164,13 +1166,13 @@ public class MariaDbMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new UniqueConstraintRecord(constraintName, tableRef, colRefs);
         }
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
+    public Optional<List<RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
         if (scope == MetadataScope.USER) {
             return Optional.of(MySqlGrants.applicableRoles(connection));
@@ -1181,11 +1183,11 @@ public class MariaDbMetadataProvider implements MetadataProvider {
                 FROM mysql.roles_mapping
                 ORDER BY grantee, role_name
                 """;
-        List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
+        List<RoleMembership> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
+                result.add(new RoleMembershipRecord(
                         rs.getString("grantee"), rs.getString("role_name"),
                         Optional.empty(),
                         Optional.of("Y".equalsIgnoreCase(rs.getString("Admin_option")) ? "YES" : "NO")));
@@ -1198,7 +1200,7 @@ public class MariaDbMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
+    public Optional<List<DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
         if (scope == MetadataScope.USER) {
             // The user and the roles granted to it or to its roles.
@@ -1215,13 +1217,13 @@ public class MariaDbMetadataProvider implements MetadataProvider {
         }
         // MariaDB flags roles first-class (Is_role).
         String sql = "SELECT User, Is_role FROM mysql.user ORDER BY User";
-        List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
+        List<DatabasePrincipal> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("User"),
-                        "Y".equalsIgnoreCase(rs.getString("Is_role")) ? org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_ROLE
-                                : org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER));
+                result.add(new DatabasePrincipalRecord(rs.getString("User"),
+                        "Y".equalsIgnoreCase(rs.getString("Is_role")) ? DatabasePrincipal.KIND_ROLE
+                                : DatabasePrincipal.KIND_USER));
             }
         } catch (SQLException e) {
             PassedOver.warn(LOGGER, "users and roles", "its users and roles", e);

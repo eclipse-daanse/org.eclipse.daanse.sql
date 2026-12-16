@@ -16,6 +16,7 @@ package org.eclipse.daanse.sql.statement.api;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.statement.api.expression.Predicate;
@@ -66,6 +67,6 @@ public final class DeleteStatementBuilder {
 
     public DeleteStatement build() {
         return new DeleteStatement(Objects.requireNonNull(table, "table"), List.copyOf(filters),
-                java.util.Optional.ofNullable(footerComment));
+                Optional.ofNullable(footerComment));
     }
 }

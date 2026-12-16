@@ -38,12 +38,14 @@ import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.IndexInfoItem;
 import org.eclipse.daanse.sql.jdbc.api.schema.CheckConstraint;
 import org.eclipse.daanse.sql.jdbc.api.schema.ColumnPrivilege;
+import org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Function;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.FunctionReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ImportedKey;
+import org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege;
 import org.eclipse.daanse.sql.jdbc.api.schema.Partition;
 import org.eclipse.daanse.sql.jdbc.api.schema.PartitionMethod;
 import org.eclipse.daanse.sql.model.schema.PrimaryKey;
@@ -51,6 +53,7 @@ import org.eclipse.daanse.sql.jdbc.api.schema.Procedure;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureColumn;
 import org.eclipse.daanse.sql.jdbc.api.schema.ProcedureReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.PseudoColumn;
+import org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership;
 import org.eclipse.daanse.sql.model.schema.CatalogReference;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.Sequence;
@@ -70,16 +73,19 @@ import org.eclipse.daanse.sql.jdbc.api.schema.UserDefinedTypeReference;
 import org.eclipse.daanse.sql.jdbc.api.schema.ViewDefinition;
 import org.eclipse.daanse.sql.jdbc.record.schema.CheckConstraintRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnPrivilegeRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.FunctionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ImportedKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoItemRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.IndexInfoRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PartitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PrimaryKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PseudoColumnRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SequenceRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.SynonymRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TablePrivilegeRecord;
@@ -207,7 +213,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege>> getAllObjectPrivileges(
+    public Optional<List<ObjectPrivilege>> getAllObjectPrivileges(
             Connection connection, String catalog, String schema) throws SQLException {
         String sql = """
                 SELECT o.name AS object_name,
@@ -223,14 +229,14 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
                 ORDER BY o.name, p.permission_name, pp.name
                 """;
         String schemaName = resolveSchema(schema, connection);
-        List<org.eclipse.daanse.sql.jdbc.api.schema.ObjectPrivilege> result = new ArrayList<>();
+        List<ObjectPrivilege> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, schemaName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     String permission = rs.getString("permission_name");
                     String state = rs.getString("state_desc");
-                    result.add(new org.eclipse.daanse.sql.jdbc.record.schema.ObjectPrivilegeRecord(
+                    result.add(new ObjectPrivilegeRecord(
                             rs.getString("object_kind"), Optional.empty(), Optional.of(schemaName),
                             rs.getString("object_name"), Optional.ofNullable(rs.getString("grantor")),
                             rs.getString("grantee"),
@@ -1345,7 +1351,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new PrimaryKeyRecord(tableRef, colRefs, Optional.of(constraintName));
         }
     }
@@ -1372,13 +1378,13 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new UniqueConstraintRecord(constraintName, tableRef, colRefs);
         }
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
+    public Optional<List<RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
         // No ADMIN OPTION and no grantor on SQL Server memberships.
         String sql = """
@@ -1388,11 +1394,11 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
                 JOIN sys.database_principals mp ON mp.principal_id = drm.member_principal_id
                 ORDER BY grantee, role_name
                 """;
-        List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
+        List<RoleMembership> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
+                result.add(new RoleMembershipRecord(
                         rs.getString("grantee"), rs.getString("role_name"),
                         Optional.empty(), Optional.empty()));
             }
@@ -1401,7 +1407,7 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
+    public Optional<List<DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
         // S/U = users; R/G = roles (groups join like roles). Application roles
         // ('A') are excluded — not grantable to principals.
@@ -1410,14 +1416,14 @@ public class MicrosoftSqlServerMetadataProvider implements MetadataProvider {
                 WHERE type IN ('S', 'U', 'R', 'G')
                 ORDER BY name
                 """;
-        List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
+        List<DatabasePrincipal> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 String type = rs.getString("type");
                 boolean user = "S".equalsIgnoreCase(type) || "U".equalsIgnoreCase(type);
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("name"),
-                        user ? org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_USER : org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_ROLE));
+                result.add(new DatabasePrincipalRecord(rs.getString("name"),
+                        user ? DatabasePrincipal.KIND_USER : DatabasePrincipal.KIND_ROLE));
             }
         }
         return Optional.of(List.copyOf(result));

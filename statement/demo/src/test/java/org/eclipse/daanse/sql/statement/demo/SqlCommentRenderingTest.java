@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.eclipse.daanse.sql.dialect.api.Dialect;
+
+import java.util.regex.Pattern;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.dialect.db.common.AnsiDialect;
 import org.eclipse.daanse.sql.statement.api.Expressions;
@@ -117,11 +119,11 @@ class SqlCommentRenderingTest {
         // header
         assertTrue(sql.contains("-- request=[Customer].[Gender].MEMBERS"), sql);
         // join rendered on its own line, with its comment on the line above
-        assertTrue(java.util.regex.Pattern.compile("(?m)^\\s*-- dim=\\[Customer\\] reason=NonEmpty$").matcher(sql)
+        assertTrue(Pattern.compile("(?m)^\\s*-- dim=\\[Customer\\] reason=NonEmpty$").matcher(sql)
                 .find(), sql);
-        assertTrue(java.util.regex.Pattern.compile("(?m)^\\s*join \"sales_fact_1997\"").matcher(sql).find(), sql);
+        assertTrue(Pattern.compile("(?m)^\\s*join \"sales_fact_1997\"").matcher(sql).find(), sql);
         // the level comment is reused in SELECT, GROUP BY and ORDER BY (>=3 occurrences)
-        int n = sql.split(java.util.regex.Pattern.quote("-- lvl=[Customer].[Gender] role=key"), -1).length - 1;
+        int n = sql.split(Pattern.quote("-- lvl=[Customer].[Gender] role=key"), -1).length - 1;
         assertTrue(n >= 3, "expected the lvl comment in select+group+order, got " + n + "\n" + sql);
     }
 
@@ -145,13 +147,13 @@ class SqlCommentRenderingTest {
                 .render(genderReadWithBaseComment(), RenderOptions.multiLine().withComments(true, CommentStyle.LINE))
                 .sql();
         // the base-table comment sits on its own line directly above the base table
-        assertTrue(java.util.regex.Pattern.compile(
+        assertTrue(Pattern.compile(
                 """
                         (?m)^\\s*-- dimension \\[Customer\\] level table \\[Customer\\]\\.\\[Gender\\]$\
                         \\R\\s*"customer" as "customer"\
                         """).matcher(sql).find(), sql);
         // the join comment still sits above the join line (both provenances coexist)
-        assertTrue(java.util.regex.Pattern.compile("(?m)^\\s*-- fact join \\(nonempty\\)$").matcher(sql).find(), sql);
+        assertTrue(Pattern.compile("(?m)^\\s*-- fact join \\(nonempty\\)$").matcher(sql).find(), sql);
     }
 
     @Test

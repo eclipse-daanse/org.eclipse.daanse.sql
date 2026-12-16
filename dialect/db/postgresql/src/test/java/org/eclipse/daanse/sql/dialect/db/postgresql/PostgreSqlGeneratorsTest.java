@@ -20,6 +20,8 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 
+import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnDefinitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ColumnMetaDataRecord;
@@ -28,6 +30,8 @@ import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.ColumnReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
+import org.eclipse.daanse.sql.model.sql.BitOperation;
+import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.junit.jupiter.api.Test;
 
 /** Smoke tests for PostgreSQL's engine-specific overrides of new generators. */
@@ -38,7 +42,7 @@ class PostgreSqlGeneratorsTest {
     @Test
     void aDateFromItsPartsIsMakeDateOverIntegers() {
         assertThat(d.functionGenerator().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.DATE_FROM_PARTS, List.of("y", "m", "d")))
+                KnownFunction.DATE_FROM_PARTS, List.of("y", "m", "d")))
                 .hasToString("make_date(CAST(y AS INTEGER), CAST(m AS INTEGER), CAST(d AS INTEGER))");
     }
 
@@ -51,12 +55,12 @@ class PostgreSqlGeneratorsTest {
     /** A negated bit aggregate is the bitwise complement: PostgreSQL's NOT is logical and takes no integer. */
     @Test
     void a_negated_bit_aggregate_is_the_bitwise_complement() {
-        org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator g = d.aggregationGenerator();
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NAND, "x").orElseThrow())
+        AggregationGenerator g = d.aggregationGenerator();
+        assertThat(g.generateBitAggregation(BitOperation.NAND, "x").orElseThrow())
                 .isEqualTo("~(bit_and(x))");
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NOR, "x").orElseThrow())
+        assertThat(g.generateBitAggregation(BitOperation.NOR, "x").orElseThrow())
                 .isEqualTo("~(bit_or(x))");
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NXOR, "x").orElseThrow())
+        assertThat(g.generateBitAggregation(BitOperation.NXOR, "x").orElseThrow())
                 .isEqualTo("~(bit_xor(x))");
     }
 
@@ -67,7 +71,7 @@ class PostgreSqlGeneratorsTest {
         assertThat(d.aggregationGenerator().generateListAgg("\"t\".\"c\"", true, " | ", null, null, List.of())
                 .orElseThrow()).isEqualTo("STRING_AGG(DISTINCT CAST(\"t\".\"c\" AS TEXT), ' | ')");
         assertThat(d.aggregationGenerator().generateListAgg("x", false, "it's", null, null,
-                List.of(new org.eclipse.daanse.sql.model.sql.OrderedColumn("y", null))).orElseThrow())
+                List.of(new OrderedColumn("y", null))).orElseThrow())
                 .isEqualTo("STRING_AGG(CAST(x AS TEXT), 'it''s' ORDER BY \"y\")");
     }
 
@@ -75,7 +79,7 @@ class PostgreSqlGeneratorsTest {
     @Test
     void a_distinct_ordered_list_is_written_without_distinct() {
         assertThat(d.aggregationGenerator().generateListAgg("x", true, null, null, null,
-                List.of(new org.eclipse.daanse.sql.model.sql.OrderedColumn("y", null))).orElseThrow())
+                List.of(new OrderedColumn("y", null))).orElseThrow())
                 .isEqualTo("STRING_AGG(CAST(x AS TEXT), ',' ORDER BY \"y\")");
     }
 

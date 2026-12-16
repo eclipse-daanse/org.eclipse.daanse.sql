@@ -16,6 +16,7 @@ import java.util.Optional;
 
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
+import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.dialect.api.IdentifierQuotingPolicy;
 import org.junit.jupiter.api.Test;
 
@@ -58,9 +59,9 @@ class MicrosoftSqlServerQuotingPolicyTest {
     @Test
     void createTrigger_unquoted() {
         assertThat(dialectNever().ddlGenerator().createTrigger("TRG_EMP",
-                org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming.AFTER,
-                org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent.INSERT, EMP,
-                org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope.ROW, null, "INSERT INTO LOG VALUES (1)"))
+                Trigger.TriggerTiming.AFTER,
+                Trigger.TriggerEvent.INSERT, EMP,
+                Trigger.TriggerScope.ROW, null, "INSERT INTO LOG VALUES (1)"))
                 .doesNotContainPattern("\\[[^]]*\\]").contains("TRG_EMP").contains("EMPLOYEES");
     }
 

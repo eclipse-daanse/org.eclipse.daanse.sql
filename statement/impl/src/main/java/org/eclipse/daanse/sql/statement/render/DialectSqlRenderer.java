@@ -15,19 +15,24 @@ package org.eclipse.daanse.sql.statement.render;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+import java.util.Optional;
 import java.util.stream.Collectors;
-
+import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.model.schema.SchemaReference;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.dialect.api.Dialect;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
+import org.eclipse.daanse.sql.statement.api.expression.ArithmeticOperator;
 import org.eclipse.daanse.sql.statement.api.expression.ComparisonOperator;
 import org.eclipse.daanse.sql.statement.api.expression.Predicate;
 import org.eclipse.daanse.sql.statement.api.expression.SqlExpression;
+import org.eclipse.daanse.sql.statement.api.model.ColumnAlias;
+import org.eclipse.daanse.sql.statement.api.model.CommonTableExpression;
 import org.eclipse.daanse.sql.statement.api.model.DeleteStatement;
 import org.eclipse.daanse.sql.statement.api.model.FromClause;
 import org.eclipse.daanse.sql.statement.api.model.GroupBy;
@@ -40,6 +45,7 @@ import org.eclipse.daanse.sql.statement.api.model.SelectStatement;
 import org.eclipse.daanse.sql.statement.api.model.SetOperation;
 import org.eclipse.daanse.sql.statement.api.model.SortSpec;
 import org.eclipse.daanse.sql.statement.api.model.Statement;
+import org.eclipse.daanse.sql.statement.api.model.TableAlias;
 import org.eclipse.daanse.sql.statement.api.model.UpdateStatement;
 import org.eclipse.daanse.sql.statement.api.model.WithStatement;
 import org.eclipse.daanse.sql.statement.api.model.NullOrder;
@@ -93,7 +99,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
      * {@code requiresHavingAlias()} (e.g. MySQL renders {@code UPPER(c5) REGEXP …}, not the column). Scoped
      * (saved/restored) around the HAVING render so nested selects don't clobber it.
      */
-    private List<org.eclipse.daanse.sql.statement.api.model.Projection> havingAliasProjections;
+    private List<Projection> havingAliasProjections;
 
     public DialectSqlRenderer(Dialect dialect) {
         this.dialect = Objects.requireNonNull(dialect, "dialect");
@@ -138,8 +144,8 @@ public final class DialectSqlRenderer implements SqlRenderer {
 
     private RenderedSql renderWith(WithStatement with) {
         // CTE bodies render first, so their bind parameters precede the body's, in order.
-        List<org.eclipse.daanse.sql.dialect.api.generator.CteGenerator.Cte> ctes = new ArrayList<>();
-        for (org.eclipse.daanse.sql.statement.api.model.CommonTableExpression cte : with.ctes()) {
+        List<CteGenerator.Cte> ctes = new ArrayList<>();
+        for (CommonTableExpression cte : with.ctes()) {
             String body = renderInternal(cte.query(), RenderOptions.compact()).sql();
             // Quote the CTE name (so body references via From.table(name, ...) match the casing);
             // append an explicit quoted column list when given (required for recursive CTEs on H2).
@@ -148,7 +154,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
                 name += "(" + cte.columns().stream().map(dialect::quoteIdentifier).collect(Collectors.joining(", "))
                         + ")";
             }
-            ctes.add(new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator.Cte(name, body));
+            ctes.add(new CteGenerator.Cte(name, body));
         }
         String withClause = dialect.cteGenerator().withClause(ctes, with.recursive());
         RenderedSql body = renderInternal(with.body(), RenderOptions.compact());
@@ -263,13 +269,13 @@ public final class DialectSqlRenderer implements SqlRenderer {
     }
 
     /** LINE style: the comment on its own line BEFORE an element — {@code "-- text\n<indent>"} — or "". */
-    private String lineCommentBefore(java.util.Optional<String> c, RenderOptions o, String indent) {
+    private String lineCommentBefore(Optional<String> c, RenderOptions o, String indent) {
         return (lineComments(o) && c.isPresent())
                 ? "-- " + safeLineComment(c.get()) + System.lineSeparator() + indent : "";
     }
 
     /** BLOCK style: the comment inline AFTER an element — {@code " /* text *}{@code /"} — or "". */
-    private String blockCommentAfter(java.util.Optional<String> c, RenderOptions o) {
+    private String blockCommentAfter(Optional<String> c, RenderOptions o) {
         return (blockComments(o) && c.isPresent()) ? " /* " + safeBlockComment(c.get()) + " */" : "";
     }
 
@@ -347,44 +353,44 @@ public final class DialectSqlRenderer implements SqlRenderer {
         List<Projection> innerProjections = new ArrayList<>();
         for (int j = 0; j < dims.size(); j++) {
             innerProjections.add(new Projection(dims.get(j).expression(), null,
-                    java.util.Optional.of(new org.eclipse.daanse.sql.statement.api.model.ColumnAlias("d" + j)),
-                    java.util.Optional.empty()));
+                    Optional.of(new ColumnAlias("d" + j)),
+                    Optional.empty()));
         }
         for (int i = 0; i < measures.size(); i++) {
             innerProjections.add(new Projection(measures.get(i).arguments().get(0), measureProjs.get(i).columnType(),
-                    java.util.Optional.of(new org.eclipse.daanse.sql.statement.api.model.ColumnAlias("m" + i)),
-                    java.util.Optional.empty()));
+                    Optional.of(new ColumnAlias("m" + i)),
+                    Optional.empty()));
         }
         List<GroupBy.GroupKey> innerKeys = new ArrayList<>();
         if (!innerDistinct) {
             for (int idx = 0; idx < innerProjections.size(); idx++) {
-                innerKeys.add(new GroupBy.GroupKey.Ref(new ProjectionRef(idx, java.util.Optional.empty())));
+                innerKeys.add(new GroupBy.GroupKey.Ref(new ProjectionRef(idx, Optional.empty())));
             }
         }
         SelectStatement inner = new SelectStatement(innerDistinct, innerProjections, s.from(), s.filters(),
-                new GroupBy(innerKeys, List.of(), List.of()), List.of(), List.of(), java.util.Optional.empty(),
-                java.util.Optional.empty(), s.filterComments());
+                new GroupBy(innerKeys, List.of(), List.of()), List.of(), List.of(), Optional.empty(),
+                Optional.empty(), s.filterComments());
 
         // Outer wrapper: reference the subquery aliases (bare "d0" / "m0"), re-aggregate each measure with
         // the SAME function WITHOUT distinct, group by the d{j} refs; FROM the "dummyname" derived table.
         FromClause dummy = new FromClause.FromSubquery(inner,
-                new org.eclipse.daanse.sql.statement.api.model.TableAlias("dummyname"));
+                new TableAlias("dummyname"));
         List<Projection> outerProjections = new ArrayList<>();
         List<GroupBy.GroupKey> outerKeys = new ArrayList<>();
         for (int j = 0; j < dims.size(); j++) {
-            outerProjections.add(new Projection(new SqlExpression.Column(java.util.Optional.empty(), "d" + j), null,
-                    java.util.Optional.empty(), java.util.Optional.empty()));
-            outerKeys.add(new GroupBy.GroupKey.Ref(new ProjectionRef(j, java.util.Optional.empty())));
+            outerProjections.add(new Projection(new SqlExpression.Column(Optional.empty(), "d" + j), null,
+                    Optional.empty(), Optional.empty()));
+            outerKeys.add(new GroupBy.GroupKey.Ref(new ProjectionRef(j, Optional.empty())));
         }
         for (int i = 0; i < measures.size(); i++) {
             SqlExpression outerAgg = new SqlExpression.Aggregate(measures.get(i).name(), false,
-                    List.of(new SqlExpression.Column(java.util.Optional.empty(), "m" + i)));
+                    List.of(new SqlExpression.Column(Optional.empty(), "m" + i)));
             outerProjections.add(new Projection(outerAgg, measureProjs.get(i).columnType(),
-                    java.util.Optional.empty(), java.util.Optional.empty()));
+                    Optional.empty(), Optional.empty()));
         }
-        return new SelectStatement(false, outerProjections, java.util.Optional.of(dummy), List.of(),
-                new GroupBy(outerKeys, List.of(), List.of()), List.of(), List.of(), java.util.Optional.empty(),
-                s.headerComment(), java.util.Map.of(), s.footerComment(), s.statementHints());
+        return new SelectStatement(false, outerProjections, Optional.of(dummy), List.of(),
+                new GroupBy(outerKeys, List.of(), List.of()), List.of(), List.of(), Optional.empty(),
+                s.headerComment(), Map.of(), s.footerComment(), s.statementHints());
     }
 
     private RenderedSql renderSelect(SelectStatement s, RenderOptions options) {
@@ -464,7 +470,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
             // HAVING shares the filterComments map (keyed by predicate identity) so each conjunct can carry
             // its provenance comment (native Filter measure condition); byte-identical when comments are off.
             // Expose the projections so a Regexp source resolves to its SELECT alias (requiresHavingAlias).
-            List<org.eclipse.daanse.sql.statement.api.model.Projection> prevHaving = havingAliasProjections;
+            List<Projection> prevHaving = havingAliasProjections;
             havingAliasProjections = s.projections();
             sb.append(fmtKw(" having ", options)).append(renderWhere(s.having(), options, s.filterComments()));
             havingAliasProjections = prevHaving;
@@ -477,7 +483,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
                     sb.append(itemSep);
                 }
                 firstOrder = false;
-                java.util.Optional<String> oc = orderKeyComment(k, s.projections());
+                Optional<String> oc = orderKeyComment(k, s.projections());
                 sb.append(lineCommentBefore(oc, options, options.indent()));
                 sb.append(renderOrderKey(k, s.projections()));
                 sb.append(blockCommentAfter(oc, options));
@@ -644,7 +650,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
      * legacy {@code ViewCodeSet.chooseQuery} fallback: the live dialect's entry, else {@code "generic"}, else
      * an error.
      */
-    private String chooseVariant(java.util.Map<String, String> byDialectName) {
+    private String chooseVariant(Map<String, String> byDialectName) {
         String picked = byDialectName.get(dialect.name());
         if (picked != null) {
             return picked;
@@ -675,13 +681,13 @@ public final class DialectSqlRenderer implements SqlRenderer {
         // Plain GROUP BY: explicit keys, plus (when grouping sets are unsupported) the distinct
         // union of all grouping-set keys as a best-effort fallback. Dedup on the rendered key string,
         // keeping each key's comment (reused from the projection it references).
-        java.util.LinkedHashMap<String, java.util.Optional<String>> keyed = new java.util.LinkedHashMap<>();
+        LinkedHashMap<String, Optional<String>> keyed = new LinkedHashMap<>();
         for (GroupBy.GroupKey key : gb.keys()) {
             keyed.putIfAbsent(renderGroupKey(key, projections), groupKeyComment(key, projections));
         }
         for (GroupBy.GroupingSet set : gb.groupingSets()) {
             for (SqlExpression e : set.keys()) {
-                keyed.putIfAbsent(renderExpression(e), java.util.Optional.empty());
+                keyed.putIfAbsent(renderExpression(e), Optional.empty());
             }
         }
         // Dialect completion: an engine that does not allow non-aggregate select columns outside
@@ -692,7 +698,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
         // to place its keys, so this renders byte-identically to the pre-relocation SQL. On
         // permissive dialects this branch is skipped, so the canonical form stands unchanged.
         if (gb.completeNonAggregates() && !dialect.allowsSelectNotInGroupBy()) {
-            java.util.LinkedHashMap<String, java.util.Optional<String>> full = new java.util.LinkedHashMap<>();
+            LinkedHashMap<String, Optional<String>> full = new LinkedHashMap<>();
             for (int i = 0; i < projections.size(); i++) {
                 Projection p = projections.get(i);
                 // Skip true aggregates AND projections the builder explicitly exempted (an arithmetic
@@ -702,7 +708,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
                     continue;
                 }
                 GroupBy.GroupKey.Ref ref =
-                        new GroupBy.GroupKey.Ref(new ProjectionRef(i, java.util.Optional.empty()));
+                        new GroupBy.GroupKey.Ref(new ProjectionRef(i, Optional.empty()));
                 full.putIfAbsent(renderGroupKey(ref, projections), p.comment());
             }
             // Preserve any explicit keys that are not plain projections (standalone expressions,
@@ -731,16 +737,16 @@ public final class DialectSqlRenderer implements SqlRenderer {
         return e instanceof SqlExpression.Aggregate || e instanceof SqlExpression.ExtraAggregate;
     }
 
-    private java.util.Optional<String> groupKeyComment(GroupBy.GroupKey key, List<Projection> projections) {
+    private Optional<String> groupKeyComment(GroupBy.GroupKey key, List<Projection> projections) {
         if (key instanceof GroupBy.GroupKey.Ref ref) {
             return projections.get(ref.projection().ordinal()).comment();
         }
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
-    private java.util.Optional<String> orderKeyComment(OrderKey key, List<Projection> projections) {
+    private Optional<String> orderKeyComment(OrderKey key, List<Projection> projections) {
         return key.projectionRef().map(r -> projections.get(r.ordinal()).comment())
-                .orElse(java.util.Optional.empty());
+                .orElse(Optional.empty());
     }
 
     private String renderGroupKey(GroupBy.GroupKey key, List<Projection> projections) {
@@ -830,7 +836,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
         }
         if (e instanceof SqlExpression.Binary b) {
             String left = renderExpression(b.left());
-            if (b.operator() == org.eclipse.daanse.sql.statement.api.expression.ArithmeticOperator.DIVIDE) {
+            if (b.operator() == ArithmeticOperator.DIVIDE) {
                 // the one dialect touch of arithmetic: an engine that cuts a quotient's scale divides a cast dividend
                 left = dialect.functionGenerator().quotientDividend(left).toString();
             }
@@ -907,10 +913,10 @@ public final class DialectSqlRenderer implements SqlRenderer {
      * (the legacy code returned {@code null} for the same case).
      */
     private String renderExtraAggregate(SqlExpression.ExtraAggregate ea) {
-        org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator g = dialect.aggregationGenerator();
+        AggregationGenerator g = dialect.aggregationGenerator();
         CharSequence operand = ea.operand().map(this::renderExpression).orElse(null);
         SqlExpression.ExtraAggregate.Spec spec = ea.spec();
-        java.util.Optional<String> sql;
+        Optional<String> sql;
         if (spec instanceof SqlExpression.ExtraAggregate.Spec.Percentile p) {
             sql = p.continuous()
                     ? g.generatePercentileCont(p.fraction(), p.descending(), p.tableName(), p.columnName())
@@ -956,7 +962,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
      * path / slicer / role-access) when comments are on. Byte-identical to {@code renderPredicateList} when
      * comments are off or no filter carries a comment (the common case).
      */
-    private String renderWhere(List<Predicate> preds, RenderOptions options, java.util.Map<Predicate, String> comments) {
+    private String renderWhere(List<Predicate> preds, RenderOptions options, Map<Predicate, String> comments) {
         if (!options.comments() || comments.isEmpty()) {
             return renderPredicateList(preds, fmtKw(" and ", options), true);
         }
@@ -968,7 +974,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
                 b.append(sep);
             }
             first = false;
-            java.util.Optional<String> c = java.util.Optional.ofNullable(comments.get(p));
+            Optional<String> c = Optional.ofNullable(comments.get(p));
             b.append(lineCommentBefore(c, options, options.indent()));
             b.append(preds.size() > 1 ? renderAndConjunct(p) : renderPredicate(p));
             b.append(blockCommentAfter(c, options));
@@ -1082,7 +1088,7 @@ public final class DialectSqlRenderer implements SqlRenderer {
             return null;
         }
         for (int i = 0; i < havingAliasProjections.size(); i++) {
-            org.eclipse.daanse.sql.statement.api.model.Projection p = havingAliasProjections.get(i);
+            Projection p = havingAliasProjections.get(i);
             if (source.equals(p.expression())) {
                 return effectiveAlias(p, i);
             }

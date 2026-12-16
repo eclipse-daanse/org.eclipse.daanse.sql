@@ -11,6 +11,7 @@ package org.eclipse.daanse.sql.jdbc.impl;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.UUID;
@@ -74,11 +75,11 @@ class DialectInitMetaInfoLatencyTest {
             md.getMaxColumnNameLength();
             md.getSQLKeywords();
             // supportedResultSetConcurrency matrix — same as MetaInfo path
-            for (int t : new int[] { java.sql.ResultSet.TYPE_FORWARD_ONLY,
-                    java.sql.ResultSet.TYPE_SCROLL_INSENSITIVE,
-                    java.sql.ResultSet.TYPE_SCROLL_SENSITIVE }) {
-                for (int conc : new int[] { java.sql.ResultSet.CONCUR_READ_ONLY,
-                        java.sql.ResultSet.CONCUR_UPDATABLE }) {
+            for (int t : new int[] { ResultSet.TYPE_FORWARD_ONLY,
+                    ResultSet.TYPE_SCROLL_INSENSITIVE,
+                    ResultSet.TYPE_SCROLL_SENSITIVE }) {
+                for (int conc : new int[] { ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CONCUR_UPDATABLE }) {
                     md.supportsResultSetConcurrency(t, conc);
                 }
             }

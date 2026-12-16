@@ -28,9 +28,14 @@ import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.JDBCType;
+import java.util.OptionalInt;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 class OracleDialectTest {
     private Connection connection = mock(Connection.class);
@@ -41,24 +46,24 @@ class OracleDialectTest {
     public void setUp() throws Exception {
         when(connection.getMetaData()).thenReturn(metaData);
         when(metaData.getDatabaseProductName()).thenReturn("ORACLE");
-        dialect = new OracleDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+        dialect = new OracleDialect(DialectInitData.fromConnection(connection));
     }
 
     /** Oracle has no VARBINARY: a binary of a length is RAW, one without a length or beyond 2000 bytes a BLOB. */
     @Test
     void aBinaryColumnIsRawOrABlob() {
-        assertEquals("RAW(100)", dialect.binaryTypeName(java.util.OptionalInt.of(100)));
-        assertEquals("BLOB", dialect.binaryTypeName(java.util.OptionalInt.empty()));
-        assertEquals("BLOB", dialect.binaryTypeName(java.util.OptionalInt.of(100_000)));
+        assertEquals("RAW(100)", dialect.binaryTypeName(OptionalInt.of(100)));
+        assertEquals("BLOB", dialect.binaryTypeName(OptionalInt.empty()));
+        assertEquals("BLOB", dialect.binaryTypeName(OptionalInt.of(100_000)));
     }
 
     /** Oracle counts a VARCHAR2 in bytes by default: a text column says it counts characters. */
     @Test
     void aTextColumnCountsCharacters() {
-        assertEquals("VARCHAR2(400 CHAR)", dialect.nativeType(text(java.sql.JDBCType.NVARCHAR, 400)));
-        assertEquals("VARCHAR2(255 CHAR)", dialect.nativeType(text(java.sql.JDBCType.VARCHAR, -1)));
-        assertEquals("CLOB", dialect.nativeType(text(java.sql.JDBCType.VARCHAR, 8_000)));
-        assertEquals("CHAR(3 CHAR)", dialect.nativeType(text(java.sql.JDBCType.CHAR, 3)));
+        assertEquals("VARCHAR2(400 CHAR)", dialect.nativeType(text(JDBCType.NVARCHAR, 400)));
+        assertEquals("VARCHAR2(255 CHAR)", dialect.nativeType(text(JDBCType.VARCHAR, -1)));
+        assertEquals("CLOB", dialect.nativeType(text(JDBCType.VARCHAR, 8_000)));
+        assertEquals("CHAR(3 CHAR)", dialect.nativeType(text(JDBCType.CHAR, 3)));
     }
 
     /**
@@ -74,21 +79,21 @@ class OracleDialectTest {
         assertEquals("TIMESTAMP WITH TIME ZONE", dialect.nativeType(zoned("TIMESTAMP WITH TIMEZONE", -1)));
     }
 
-    private static org.eclipse.daanse.sql.model.schema.ColumnMetaData zoned(String typeName, int fraction) {
-        org.eclipse.daanse.sql.model.schema.ColumnMetaData meta = org.mockito.Mockito
-                .mock(org.eclipse.daanse.sql.model.schema.ColumnMetaData.class);
-        when(meta.dataType()).thenReturn(java.sql.JDBCType.TIMESTAMP_WITH_TIMEZONE);
+    private static ColumnMetaData zoned(String typeName, int fraction) {
+        ColumnMetaData meta = Mockito
+                .mock(ColumnMetaData.class);
+        when(meta.dataType()).thenReturn(JDBCType.TIMESTAMP_WITH_TIMEZONE);
         when(meta.typeName()).thenReturn(typeName);
         when(meta.decimalDigits())
-                .thenReturn(fraction < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(fraction));
+                .thenReturn(fraction < 0 ? OptionalInt.empty() : OptionalInt.of(fraction));
         return meta;
     }
 
-    private static org.eclipse.daanse.sql.model.schema.ColumnMetaData text(java.sql.JDBCType type, int size) {
-        org.eclipse.daanse.sql.model.schema.ColumnMetaData meta = org.mockito.Mockito
-                .mock(org.eclipse.daanse.sql.model.schema.ColumnMetaData.class);
+    private static ColumnMetaData text(JDBCType type, int size) {
+        ColumnMetaData meta = Mockito
+                .mock(ColumnMetaData.class);
         when(meta.dataType()).thenReturn(type);
-        when(meta.columnSize()).thenReturn(size < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(size));
+        when(meta.columnSize()).thenReturn(size < 0 ? OptionalInt.empty() : OptionalInt.of(size));
         return meta;
     }
 

@@ -22,14 +22,21 @@
 package org.eclipse.daanse.sql.dialect.db.mssqlserver;
 
 import java.sql.Date;
+import java.sql.JDBCType;
 import java.sql.Timestamp;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
@@ -42,6 +49,9 @@ import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
 import org.eclipse.daanse.sql.model.sql.NullsOrder;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
@@ -92,20 +102,20 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
      */
     @Override
     public String nativeType(ColumnMetaData meta) {
-        java.sql.JDBCType type = meta.dataType();
-        java.util.OptionalInt size = meta.columnSize();
+        JDBCType type = meta.dataType();
+        OptionalInt size = meta.columnSize();
         if (type == null) {
             return super.nativeType(meta);
         }
         return switch (type) {
         case NVARCHAR, NCHAR -> size.isPresent() && size.getAsInt() <= 4000
-                ? (type == java.sql.JDBCType.NCHAR ? "NCHAR(" : "NVARCHAR(") + size.getAsInt() + ")"
+                ? (type == JDBCType.NCHAR ? "NCHAR(" : "NVARCHAR(") + size.getAsInt() + ")"
                 : "NVARCHAR(MAX)";
         case LONGNVARCHAR, NCLOB -> "NVARCHAR(MAX)";
         case LONGVARCHAR, CLOB -> "VARCHAR(MAX)";
         case VARCHAR -> size.isPresent() && size.getAsInt() > 8000 ? "VARCHAR(MAX)" : super.nativeType(meta);
         case VARBINARY, BINARY -> size.isPresent() && size.getAsInt() <= 8000
-                ? (type == java.sql.JDBCType.BINARY ? "BINARY(" : "VARBINARY(") + size.getAsInt() + ")"
+                ? (type == JDBCType.BINARY ? "BINARY(" : "VARBINARY(") + size.getAsInt() + ")"
                 : "VARBINARY(MAX)";
         case LONGVARBINARY, BLOB -> "VARBINARY(MAX)";
         case TIMESTAMP_WITH_TIMEZONE -> meta.decimalDigits().isPresent() && meta.decimalDigits().getAsInt() >= 0
@@ -115,9 +125,9 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
         };
     }
 
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator cachedReturningGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator cachedMergeGenerator;
-    private volatile org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cachedCteGenerator;
+    private volatile ReturningGenerator cachedReturningGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
+    private volatile CteGenerator cachedCteGenerator;
 
     /** A sum keeps the type of its operand: an INTEGER column sums to an INTEGER and overflows past 2^31 - 1. */
     @Override
@@ -126,56 +136,56 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
     }
 
     public MicrosoftSqlServerDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public MicrosoftSqlServerDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public MicrosoftSqlServerDialect(DialectInitData init) {
         super(init);
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
-        return new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
+        return new PaginationGenerator() {
             @Override
-            public java.util.Optional<String> selectPrefix(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public Optional<String> selectPrefix(OptionalLong limit, OptionalLong offset) {
                 // SQL Server expresses a pure row cap as a leading "TOP n". When an offset is
                 // present it uses the trailing OFFSET/FETCH form instead (see paginate).
                 if (limit.isPresent() && offset.isEmpty()) {
-                    return java.util.Optional.of("TOP " + limit.getAsLong());
+                    return Optional.of("TOP " + limit.getAsLong());
                 }
-                return java.util.Optional.empty();
+                return Optional.empty();
             }
 
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 // No offset → the cap is emitted as a leading TOP (selectPrefix), so nothing
                 // trailing. With an offset, fall back to ANSI OFFSET/FETCH (SQL Server 2012+).
                 return offset.isEmpty()
                         ? ""
-                        : org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.super.paginate(limit,
+                        : PaginationGenerator.super.paginate(limit,
                                 offset);
             }
         };
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator returningGenerator() {
+    public ReturningGenerator returningGenerator() {
         var local = cachedReturningGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator() {
+        local = new ReturningGenerator() {
             @Override
             public boolean supportsReturning() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> returning(java.util.List<String> columns) {
+            public Optional<String> returning(List<String> columns) {
                 if (columns == null || columns.isEmpty())
-                    return java.util.Optional.empty();
+                    return Optional.empty();
                 if (columns.size() == 1 && "*".equals(columns.get(0))) {
-                    return java.util.Optional.of(" OUTPUT INSERTED.*");
+                    return Optional.of(" OUTPUT INSERTED.*");
                 }
                 StringBuilder sb = new StringBuilder(" OUTPUT ");
                 boolean first = true;
@@ -185,7 +195,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
                     sb.append("INSERTED.").append(quoteIdentifier(c));
                     first = false;
                 }
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedReturningGenerator = local;
@@ -193,7 +203,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator mergeGenerator() {
+    public MergeGenerator mergeGenerator() {
         var local = cachedMergeGenerator;
         if (local != null)
             return local;
@@ -204,14 +214,14 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
             cachedMergeGenerator = local;
             return local;
         }
-        local = new org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator() {
+        local = new MergeGenerator() {
             @Override
             public boolean supportsMerge() {
                 return true;
             }
 
             @Override
-            public java.util.Optional<String> upsert(UpsertSpec spec, java.util.List<String> values) {
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
                 if (values == null || values.size() != spec.insertColumns().size()) {
                     throw new IllegalArgumentException("values must match insertColumns in length");
                 }
@@ -252,7 +262,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
                     sb.append("S.").append(quoteIdentifier(spec.insertColumns().get(i)));
                 }
                 sb.append(");");
-                return java.util.Optional.of(sb.toString());
+                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;
@@ -264,11 +274,11 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
      * (auto-detected).
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cteGenerator() {
+    public CteGenerator cteGenerator() {
         var local = cachedCteGenerator;
         if (local != null)
             return local;
-        local = new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator() {
+        local = new CteGenerator() {
             @Override
             public boolean emitsRecursiveKeyword() {
                 return false;
@@ -392,8 +402,8 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding caseFolding() {
-        return org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding.PRESERVE;
+    public IdentifierCaseFolding caseFolding() {
+        return IdentifierCaseFolding.PRESERVE;
     }
 
     /**
@@ -457,7 +467,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
                         function.name() + " expects 1 argument(s), got " + arguments.size());
             }
             // T-SQL has no EXTRACT; DATEPART covers the whole family.
-            yield new StringBuilder("DATEPART(").append(function.name().toLowerCase(java.util.Locale.ROOT))
+            yield new StringBuilder("DATEPART(").append(function.name().toLowerCase(Locale.ROOT))
                     .append(", ").append(arguments.get(0)).append(")");
         }
         case NOW -> {
@@ -507,16 +517,16 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
      * n-th value is.
      */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     /** No percentile aggregate, as {@link #generatePercentileDisc}. */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     @Override
@@ -548,12 +558,12 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         if (distinct) {
             // SQL Server knows no STRING_AGG(DISTINCT ...) ("Incorrect syntax near ','", database run 30.10.2026):
             // declined, so the engine names the refusal instead of sending SQL the server rejects
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         // the operand as NVARCHAR(MAX): of a type of a length, the list stops at 8000 bytes (Msg 9829); a number
         // and a Unicode text are written whole too
@@ -563,7 +573,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
         if (columns != null && !columns.isEmpty()) {
             buf.append(" WITHIN GROUP (ORDER BY ").append(orderedColumns(columns)).append(")");
         }
-        return java.util.Optional.of(buf.toString());
+        return Optional.of(buf.toString());
     }
 
     /**
@@ -594,9 +604,9 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
      * a grouped query, not over the rows of one group, so it is no answer either (V-82). The measure is refused.
      */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     @Override
@@ -615,11 +625,11 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
     }
 
     @Override
-    public String createTrigger(String triggerName, org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming timing,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
-            org.eclipse.daanse.sql.model.schema.TableReference table,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition, String body) {
-        if (timing == org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming.COMPOUND) {
+    public String createTrigger(String triggerName, Trigger.TriggerTiming timing,
+            Trigger.TriggerEvent event,
+            TableReference table,
+            Trigger.TriggerScope scope, String whenCondition, String body) {
+        if (timing == Trigger.TriggerTiming.COMPOUND) {
             return createCompoundTrigger(triggerName, List.of(event), table, whenCondition, body, false);
         }
         if (body == null || body.isBlank()) {
@@ -634,7 +644,7 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
         sb.append(quoteIdentifier(triggerName));
         sb.append(" ON ").append(qualified(table));
         // SQL Server: AFTER (or FOR), INSTEAD OF — no BEFORE.
-        if (timing == org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming.INSTEAD_OF) {
+        if (timing == Trigger.TriggerTiming.INSTEAD_OF) {
             sb.append(" INSTEAD OF ");
         } else {
             sb.append(" AFTER ");
@@ -666,10 +676,10 @@ public class MicrosoftSqlServerDialect extends AbstractJdbcDialect {
 
     @Override
     public String createTriggerUsingProcedure(String triggerName, String schemaName,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming timing,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent event,
-            org.eclipse.daanse.sql.model.schema.TableReference table,
-            org.eclipse.daanse.sql.model.schema.Trigger.TriggerScope scope, String whenCondition,
+            Trigger.TriggerTiming timing,
+            Trigger.TriggerEvent event,
+            TableReference table,
+            Trigger.TriggerScope scope, String whenCondition,
             String procedureName) {
         String qualified = schemaName != null && !schemaName.isBlank()
                 ? quoteIdentifier(schemaName, procedureName).toString()

@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.jdbc.api.meta.MetaInfo;
 import org.eclipse.daanse.sql.jdbc.api.meta.StructureInfo;
 import org.eclipse.daanse.sql.dialect.db.h2.H2Dialect;
@@ -138,9 +139,9 @@ class DatabaseServiceImplProviderH2Test {
                     """);
         }
 
-        dialect = new H2Dialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.fromConnection(connection));
+        dialect = new H2Dialect(DialectInitData.fromConnection(connection));
         DatabaseServiceImpl service = new DatabaseServiceImpl();
-        metaInfo = service.createMetaInfo(connection, new org.eclipse.daanse.sql.dialect.db.h2.metadata.H2MetadataProvider());
+        metaInfo = service.createMetaInfo(connection, new H2MetadataProvider());
     }
 
     @AfterAll

@@ -75,6 +75,7 @@ import org.eclipse.daanse.sql.jdbc.record.schema.PartitionRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.PrimaryKeyRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureColumnRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.ProcedureRecord;
+import org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TablePrivilegeRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.TriggerRecord;
 import org.eclipse.daanse.sql.jdbc.record.schema.UniqueConstraintRecord;
@@ -467,7 +468,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
         if (raw == null) {
             return PartitionMethod.OTHER;
         }
-        return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
+        return switch (raw.toUpperCase(Locale.ROOT)) {
         case "RANGE", "RANGE COLUMNS" -> PartitionMethod.RANGE;
         case "LIST", "LIST COLUMNS" -> PartitionMethod.LIST;
         case "HASH" -> PartitionMethod.HASH;
@@ -1196,7 +1197,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new PrimaryKeyRecord(tableRef, colRefs, Optional.of(constraintName));
         }
     }
@@ -1223,13 +1224,13 @@ public class MySqlMetadataProvider implements MetadataProvider {
             Optional<SchemaReference> oSchema = Optional.of(new SchemaReference(Optional.empty(), schemaName));
             TableReference tableRef = new TableReference(oSchema, tableName);
             List<ColumnReference> colRefs = columns.stream()
-                    .map(col -> (ColumnReference) new ColumnReference(Optional.of(tableRef), col)).toList();
+                    .map(col -> new ColumnReference(Optional.of(tableRef), col)).toList();
             return new UniqueConstraintRecord(constraintName, tableRef, colRefs);
         }
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership>> getAllRoleMemberships(Connection connection)
+    public Optional<List<RoleMembership>> getAllRoleMemberships(Connection connection)
             throws SQLException {
         if (scope == MetadataScope.USER) {
             return Optional.of(applicableRoles(connection));
@@ -1240,11 +1241,11 @@ public class MySqlMetadataProvider implements MetadataProvider {
                 FROM mysql.role_edges
                 ORDER BY grantee, role_name
                 """;
-        List<org.eclipse.daanse.sql.jdbc.api.schema.RoleMembership> result = new ArrayList<>();
+        List<RoleMembership> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.RoleMembershipRecord(
+                result.add(new RoleMembershipRecord(
                         rs.getString("grantee"), rs.getString("role_name"),
                         Optional.empty(),
                         Optional.of("Y".equalsIgnoreCase(rs.getString("WITH_ADMIN_OPTION")) ? "YES" : "NO")));
@@ -1260,7 +1261,7 @@ public class MySqlMetadataProvider implements MetadataProvider {
     }
 
     @Override
-    public Optional<List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal>> getAllPrincipals(Connection connection)
+    public Optional<List<DatabasePrincipal>> getAllPrincipals(Connection connection)
             throws SQLException {
         // MySQL keeps no structural user/role distinction ("little to
         // distinguish them") — every principal reports KIND_UNKNOWN.
@@ -1274,12 +1275,12 @@ public class MySqlMetadataProvider implements MetadataProvider {
         }
         // mysql.user needs privileges on the mysql schema.
         String sql = "SELECT user FROM mysql.user ORDER BY user";
-        List<org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal> result = new ArrayList<>();
+        List<DatabasePrincipal> result = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                result.add(new org.eclipse.daanse.sql.jdbc.record.schema.DatabasePrincipalRecord(rs.getString("user"),
-                        org.eclipse.daanse.sql.jdbc.api.schema.DatabasePrincipal.KIND_UNKNOWN));
+                result.add(new DatabasePrincipalRecord(rs.getString("user"),
+                        DatabasePrincipal.KIND_UNKNOWN));
             }
         } catch (SQLException e) {
             PassedOver.warn(LOGGER, "users and roles", "its users and roles", e);

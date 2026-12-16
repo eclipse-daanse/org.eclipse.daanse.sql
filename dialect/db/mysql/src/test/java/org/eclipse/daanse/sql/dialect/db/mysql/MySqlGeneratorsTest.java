@@ -17,11 +17,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.eclipse.daanse.sql.dialect.db.testsupport.GeneratorTestSupport;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
+import org.eclipse.daanse.sql.model.sql.BitOperation;
+
 import java.util.OptionalInt;
 import java.sql.JDBCType;
 import java.util.List;
 import java.util.OptionalLong;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
@@ -58,11 +61,11 @@ class MySqlGeneratorsTest {
     @Test
     void a_negated_bit_aggregate_is_the_signed_bitwise_complement() {
         var g = d.aggregationGenerator();
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NAND, "x").orElseThrow())
+        assertThat(g.generateBitAggregation(BitOperation.NAND, "x").orElseThrow())
                 .isEqualTo("CAST(~BIT_AND(x) AS SIGNED)");
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NOR, "x").orElseThrow())
+        assertThat(g.generateBitAggregation(BitOperation.NOR, "x").orElseThrow())
                 .isEqualTo("CAST(~BIT_OR(x) AS SIGNED)");
-        assertThat(g.generateBitAggregation(org.eclipse.daanse.sql.model.sql.BitOperation.NXOR, "x").orElseThrow())
+        assertThat(g.generateBitAggregation(BitOperation.NXOR, "x").orElseThrow())
                 .isEqualTo("CAST(~BIT_XOR(x) AS SIGNED)");
     }
 
@@ -107,7 +110,7 @@ class MySqlGeneratorsTest {
     /** Before 8.0.19 the row is read with VALUES(col). */
     @Test
     void upsert_on_duplicate_key_update_before_8_0_19() {
-        MySqlDialect d57 = new MySqlDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults()
+        MySqlDialect d57 = new MySqlDialect(DialectInitData.ansiDefaults()
                 .withQuoteIdentifierString("`").withVersion(5, 7));
         MergeGenerator.UpsertSpec spec = upsertSpec(table("test", "USERS"), "ID", "NAME");
         String sql = d57.mergeGenerator().upsert(spec, List.of("1", "'foo'")).orElseThrow();

@@ -19,14 +19,28 @@
 package org.eclipse.daanse.sql.dialect.db.clickhouse;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
+import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
+import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
+import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
+import org.eclipse.daanse.sql.model.schema.PrimaryKey;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.CastGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.NullsOrder;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.model.sql.SortDirection;
+import org.eclipse.daanse.sql.model.type.Datatype;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 
 public class ClickHouseDialect extends AbstractJdbcDialect {
@@ -75,9 +89,9 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * column declared {@code Nullable(Int32)} accepts them.
      */
     @Override
-    public String nativeType(org.eclipse.daanse.sql.model.schema.ColumnMetaData meta) {
+    public String nativeType(ColumnMetaData meta) {
         String type = super.nativeType(meta);
-        if (meta.nullability() == org.eclipse.daanse.sql.model.schema.ColumnMetaData.Nullability.NULLABLE) {
+        if (meta.nullability() == ColumnMetaData.Nullability.NULLABLE) {
             return "Nullable(" + type + ")";
         }
         return type;
@@ -99,14 +113,14 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * rejects the suffix.
      */
     @Override
-    public String createTable(org.eclipse.daanse.sql.model.schema.TableReference table,
-            List<org.eclipse.daanse.sql.model.schema.ColumnDefinition> columns,
-            org.eclipse.daanse.sql.model.schema.PrimaryKey primaryKey, boolean ifNotExists) {
+    public String createTable(TableReference table,
+            List<ColumnDefinition> columns,
+            PrimaryKey primaryKey, boolean ifNotExists) {
         StringBuilder sb = new StringBuilder();
         sb.append(ifNotExists && supportsCreateTableIfNotExists() ? "CREATE TABLE IF NOT EXISTS " : "CREATE TABLE ");
         sb.append(qualified(table)).append(" (\n");
         boolean first = true;
-        for (org.eclipse.daanse.sql.model.schema.ColumnDefinition cd : columns) {
+        for (ColumnDefinition cd : columns) {
             if (!first) {
                 sb.append(",\n");
             }
@@ -137,17 +151,17 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
 
     /** JDBC-free constructor for SQL generation. */
     public ClickHouseDialect() {
-        super(org.eclipse.daanse.sql.dialect.api.DialectInitData.ansiDefaults());
+        super(DialectInitData.ansiDefaults());
     }
 
     /** Construct from a captured snapshot — the canonical entry point. */
-    public ClickHouseDialect(org.eclipse.daanse.sql.dialect.api.DialectInitData init) {
+    public ClickHouseDialect(DialectInitData init) {
         super(init);
     }
 
     /** What RE2 has not of a Java expression: lookaround, back references, atomic and possessive, class intersection,
      *  Java's own escapes and flags. Of an escaped backslash it may say so too: that expression is matched in Java. */
-    private static final java.util.regex.Pattern NOT_RE2 = java.util.regex.Pattern.compile(
+    private static final Pattern NOT_RE2 = Pattern.compile(
             "\\(\\?[=!<>]|\\\\[1-9]|\\\\k<|[*+?}]\\+|&&|\\\\[ZGRXhHV]|\\(\\?[a-zA-Z-]*[xdUc][a-zA-Z-]*[:)]");
 
     /**
@@ -170,15 +184,15 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
     @Override
     public Optional<String> generateRegularExpression(String source, String javaRegex) {
         try {
-            java.util.regex.Pattern.compile(javaRegex);
-        } catch (java.util.regex.PatternSyntaxException e) {
+            Pattern.compile(javaRegex);
+        } catch (PatternSyntaxException e) {
             return Optional.empty();
         }
         if (NOT_RE2.matcher(javaRegex).find()) {
             return Optional.empty();
         }
         String regex = withoutUnicodeCaseFlag(
-                org.eclipse.daanse.sql.dialect.db.common.DialectUtil.cleanUnicodeAwareCaseFlag(javaRegex));
+                DialectUtil.cleanUnicodeAwareCaseFlag(javaRegex));
         StringBuilder sb = new StringBuilder();
         sb.append(source).append(" IS NOT NULL AND match(").append(source).append(", ");
         quoteStringLiteral(sb, "(?-s)\\A(?:" + regex + ")\\z");
@@ -186,7 +200,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
         return Optional.of(sb.toString());
     }
 
-    private static final java.util.regex.Pattern FLAG_GROUP = java.util.regex.Pattern
+    private static final Pattern FLAG_GROUP = Pattern
             .compile("\\(\\?([a-zA-Z-]+)([:)])");
 
     /**
@@ -195,13 +209,13 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * becomes {@code (?:}.
      */
     private static String withoutUnicodeCaseFlag(String regex) {
-        java.util.regex.Matcher m = FLAG_GROUP.matcher(regex);
+        Matcher m = FLAG_GROUP.matcher(regex);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
             String flags = m.group(1).replace("u", "");
             String group = flags.isEmpty() || "-".equals(flags) ? (":".equals(m.group(2)) ? "(?:" : "")
                     : "(?" + flags + m.group(2);
-            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(group));
+            m.appendReplacement(out, Matcher.quoteReplacement(group));
         }
         m.appendTail(out);
         return out.toString();
@@ -216,12 +230,12 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * for NULL on 21.12: before 24.3 a boolean is {@code true}, {@code false}, {@code 1} or {@code 0}, else NULL.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.CastGenerator castGenerator() {
+    public CastGenerator castGenerator() {
         boolean boolType = dialectVersion.isUnknownOrAtLeast(21, 12);
         boolean boolTryCast = dialectVersion.isUnknownOrAtLeast(24, 3);
-        return new org.eclipse.daanse.sql.dialect.api.generator.CastGenerator() {
+        return new CastGenerator() {
             @Override
-            public String nativeType(org.eclipse.daanse.sql.model.type.Datatype type) {
+            public String nativeType(Datatype type) {
                 return switch (type) {
                 case VARCHAR, BINARY -> "String";
                 case INTEGER -> "Int32";
@@ -234,7 +248,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
                 case DATE -> "Date";
                 case TIMESTAMP -> "DateTime64(3)";
                 case UUID -> "UUID";
-                default -> type.getValue().toUpperCase(java.util.Locale.ROOT);
+                default -> type.getValue().toUpperCase(Locale.ROOT);
                 };
             }
 
@@ -244,8 +258,8 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
             }
 
             @Override
-            public String tryCast(String expr, org.eclipse.daanse.sql.model.type.Datatype type) {
-                if (type == org.eclipse.daanse.sql.model.type.Datatype.BOOLEAN && !boolTryCast) {
+            public String tryCast(String expr, Datatype type) {
+                if (type == Datatype.BOOLEAN && !boolTryCast) {
                     String s = "lower(toString(" + expr + "))";
                     return "if(" + s + " IN ('true', 'false', '1', '0'), " + s + " IN ('true', '1'), NULL)";
                 }
@@ -300,10 +314,10 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * for an offset alone gives no row at all on 26.6. The parameters of the prepared form go in that order too.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator paginationGenerator() {
-        return new org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator() {
+    public PaginationGenerator paginationGenerator() {
+        return new PaginationGenerator() {
             @Override
-            public String paginate(java.util.OptionalLong limit, java.util.OptionalLong offset) {
+            public String paginate(OptionalLong limit, OptionalLong offset) {
                 StringBuilder sb = new StringBuilder();
                 limit.ifPresent(l -> {
                     if (l < 0) {
@@ -342,9 +356,9 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * version.
      */
     @Override
-    public org.eclipse.daanse.sql.dialect.api.generator.CteGenerator cteGenerator() {
+    public CteGenerator cteGenerator() {
         boolean recursive = dialectVersion.isUnknownOrAtLeast(24, 4);
-        return new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator() {
+        return new CteGenerator() {
             @Override
             public boolean supportsRecursiveCte() {
                 return recursive;
@@ -468,7 +482,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
     // Unified BitOperation methods
 
     @Override
-    public java.util.Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
+    public Optional<String> generateBitAggregation(BitOperation operation, CharSequence operand) {
         StringBuilder buf = new StringBuilder(64);
         StringBuilder result = switch (operation) {
         case AND -> buf.append("groupBitAnd(").append(operand).append(")");
@@ -478,7 +492,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
         case NOR -> buf.append("NOT(groupBitOr(").append(operand).append("))");
         case NXOR -> buf.append("NOT(groupBitXor(").append(operand).append("))");
         };
-        return java.util.Optional.of(result.toString());
+        return Optional.of(result.toString());
     }
 
     @Override
@@ -498,7 +512,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * ClickHouse from 21.8 on.
      */
     @Override
-    public java.util.Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
+    public Optional<String> generateListAgg(CharSequence operand, boolean distinct, String separator,
             String coalesce, String onOverflowTruncate, List<OrderedColumn> columns) {
         StringBuilder sep = new StringBuilder();
         quoteStringLiteral(sep, separator == null ? "," : separator);
@@ -513,7 +527,7 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
                 values = "arrayDistinct(" + values + ")";
             }
         }
-        return java.util.Optional.of("arrayStringConcat(" + values + ", " + sep + ")");
+        return Optional.of("arrayStringConcat(" + values + ", " + sep + ")");
     }
 
     /**
@@ -524,10 +538,10 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * Every function used is in every ClickHouse from 21.8 on.
      */
     @Override
-    public java.util.Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
+    public Optional<String> generateNthValueAgg(CharSequence operand, boolean ignoreNulls, Integer n,
             List<OrderedColumn> columns) {
         int nth = AggregationGenerator.nthIndex(n);
-        return java.util.Optional.of("arrayMap(_a -> if(length(_a) >= " + nth + ", tupleElement(_a[" + nth
+        return Optional.of("arrayMap(_a -> if(length(_a) >= " + nth + ", tupleElement(_a[" + nth
                 + "], 1), NULL), [" + sortedRows(operand, ignoreNulls, columns) + "])[1]");
     }
 
@@ -583,9 +597,9 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * An empty group gives NULL. Every function used is in every ClickHouse from 21.3 on.
      */
     @Override
-    public java.util.Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileDisc(double percentile, boolean desc, String tableName,
             String columnName) {
-        return java.util.Optional.of("arrayMap(_a -> if(length(_a) = 0, NULL, _a[toUInt64(greatest(1, ceil("
+        return Optional.of("arrayMap(_a -> if(length(_a) = 0, NULL, _a[toUInt64(greatest(1, ceil("
                 + percentile + " * length(_a))))]), [" + sortedGroup(desc, tableName, columnName) + "])[1]");
     }
 
@@ -596,11 +610,11 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * NULL.
      */
     @Override
-    public java.util.Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
+    public Optional<String> generatePercentileCont(double percentile, boolean desc, String tableName,
             String columnName) {
         String lo = "_a[toUInt64(floor(_r))]";
         String hi = "_a[toUInt64(ceil(_r))]";
-        return java.util.Optional.of("arrayMap(_a -> if(length(_a) = 0, NULL, arrayMap(_r -> " + lo
+        return Optional.of("arrayMap(_a -> if(length(_a) = 0, NULL, arrayMap(_r -> " + lo
                 + " + (_r - floor(_r)) * (" + hi + " - " + lo + "), [1 + " + percentile + " * (length(_a) - 1)])[1]), ["
                 + sortedGroup(desc, tableName, columnName) + "])[1]");
     }
@@ -672,12 +686,12 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * is written. A dialect made without a connection takes such a version.
      */
     @Override
-    public java.util.Optional<String> commentOnTable(TableReference table, String comment) {
+    public Optional<String> commentOnTable(TableReference table, String comment) {
         boolean view = TableReference.TYPE_VIEW.equals(table.type());
         if (view ? !supportsCommentOnView() : !dialectVersion.isUnknownOrAtLeast(21, 11)) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional.of("ALTER TABLE " + qualified(table) + " MODIFY COMMENT " + chLiteral(comment));
+        return Optional.of("ALTER TABLE " + qualified(table) + " MODIFY COMMENT " + chLiteral(comment));
     }
 
     /**
@@ -685,12 +699,12 @@ public class ClickHouseDialect extends AbstractJdbcDialect {
      * of a view ({@link #supportsCommentOnView}).
      */
     @Override
-    public java.util.Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
-            org.eclipse.daanse.sql.model.schema.ColumnMetaData currentMeta) {
+    public Optional<String> commentOnColumn(TableReference table, String columnName, String comment,
+            ColumnMetaData currentMeta) {
         if (TableReference.TYPE_VIEW.equals(table.type()) && !supportsCommentOnView()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
-        return java.util.Optional.of("ALTER TABLE " + qualified(table) + " COMMENT COLUMN "
+        return Optional.of("ALTER TABLE " + qualified(table) + " COMMENT COLUMN "
                 + quoteIdentifier(columnName) + " " + chLiteral(comment));
     }
 

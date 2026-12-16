@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
@@ -58,7 +59,7 @@ class MicrosoftSqlServerGeneratorsTest {
     void a_sum_keeps_its_operands_type_and_the_operand_is_widened() {
         assertThat(d.sumKeepsTheTypeOfItsOperand()).isTrue();
         assertThat(d.functionGenerator().generateKnownFunction(
-                org.eclipse.daanse.sql.dialect.api.generator.KnownFunction.TO_WIDE_INTEGER, List.of("x")))
+                KnownFunction.TO_WIDE_INTEGER, List.of("x")))
                 .hasToString("CAST(x AS BIGINT)");
     }
 
@@ -85,7 +86,7 @@ class MicrosoftSqlServerGeneratorsTest {
 
     @Test
     void cte_no_recursive_keyword() {
-        var ctes = List.of(new org.eclipse.daanse.sql.dialect.api.generator.CteGenerator.Cte("t", "SELECT 1"));
+        var ctes = List.of(new CteGenerator.Cte("t", "SELECT 1"));
         assertThat(d.cteGenerator().withClause(ctes, true)).doesNotContain("RECURSIVE").contains("WITH t AS");
     }
 
