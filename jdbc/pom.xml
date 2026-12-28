@@ -67,5 +67,6 @@
     <module>impl</module>
     <module>importer</module>
     <module>consistent</module>
+    <module>extract</module>
   </modules>
 </project>
