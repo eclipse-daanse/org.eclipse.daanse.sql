@@ -25,5 +25,6 @@
   <description>Reading tables on one moment in parallel parts, the targets the rows go into, and a bench that finds the fastest settings.</description>
   <modules>
     <module>common</module>
+    <module>into</module>
   </modules>
 </project>
