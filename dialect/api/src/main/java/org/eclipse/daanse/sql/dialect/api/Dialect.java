@@ -33,6 +33,7 @@ import org.eclipse.daanse.sql.dialect.api.capability.DialectCapabilitiesProvider
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CastGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.FunctionGenerator;
@@ -43,12 +44,14 @@ import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.OrderByGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.ParameterPlaceholderGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.ReadSplitGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.RegexGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.SqlGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.TableStatisticsGenerator;
+import org.eclipse.daanse.sql.dialect.api.type.TypeMapper;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
 import org.eclipse.daanse.sql.model.type.Datatype;
-import org.eclipse.daanse.sql.dialect.api.type.TypeMapper;
 
 public interface Dialect
         extends IdentifierQuoter, LiteralQuoter, DialectCapabilitiesProvider, TypeMapper {
@@ -164,6 +167,24 @@ public interface Dialect
      */
     default BulkLoadGenerator bulkLoadGenerator() {
         return new BulkLoadGenerator() {
+        };
+    }
+
+    /** Statements that let several reads see the database as of one moment. */
+    default ConsistentReadGenerator consistentReadGenerator() {
+        return new ConsistentReadGenerator() {
+        };
+    }
+
+    /** Statements that split a table into ranges by where its rows are stored. */
+    default ReadSplitGenerator readSplitGenerator() {
+        return new ReadSplitGenerator() {
+        };
+    }
+
+    /** What the database knows about the size of a table without reading it. */
+    default TableStatisticsGenerator tableStatisticsGenerator() {
+        return new TableStatisticsGenerator() {
         };
     }
 

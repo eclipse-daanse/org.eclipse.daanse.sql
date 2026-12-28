@@ -29,9 +29,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
 
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
+import org.eclipse.daanse.sql.dialect.api.generator.TableStatisticsGenerator;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
 import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
@@ -354,6 +356,44 @@ public class DuckDbDialect extends AbstractJdbcDialect {
         return local;
     }
 
+
+    /**
+     * A transaction sees the database as of its first statement; a moment cannot be handed to another connection.
+     * Reads of one moment run one after the other, each on all cores.
+     */
+    @Override
+    public ConsistentReadGenerator consistentReadGenerator() {
+        return new ConsistentReadGenerator() {
+
+            @Override
+            public Sharing sharing() {
+                return Sharing.ONE_CONNECTION;
+            }
+
+            @Override
+            public Optional<String> momentQuery() {
+                return Optional.of("SELECT txid_current()");
+            }
+        };
+    }
+
+    /** No storage ranges; the estimate comes from {@code duckdb_tables()}, without a byte size. */
+    @Override
+    public TableStatisticsGenerator tableStatisticsGenerator() {
+        return new TableStatisticsGenerator() {
+
+            @Override
+            public Optional<String> estimateQuery(TableReference table) {
+                StringBuilder sb = new StringBuilder("SELECT estimated_size, -1 FROM duckdb_tables() WHERE table_name = ");
+                quoteStringLiteral(sb, table.name());
+                table.schema().ifPresent(schema -> {
+                    sb.append(" AND schema_name = ");
+                    quoteStringLiteral(sb, schema.name());
+                });
+                return Optional.of(sb.append(" LIMIT 1").toString());
+            }
+        };
+    }
 
     /**
      * Bulk load via {@code read_csv}. Uses {@code header=false} with {@code skip}

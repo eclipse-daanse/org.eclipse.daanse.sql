@@ -40,6 +40,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
+
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
@@ -47,6 +49,11 @@ import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
+import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
+import org.eclipse.daanse.sql.dialect.api.generator.ReadSplitGenerator;
+import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
+import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
@@ -54,11 +61,8 @@ import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
-import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
-import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
 import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
-import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
-import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
+import org.eclipse.daanse.sql.dialect.api.generator.TableStatisticsGenerator;
 
 /**
  * @author jhyde
@@ -225,6 +229,101 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
         };
         cachedReturningGenerator = local;
         return local;
+    }
+
+    /**
+     * A repeatable-read, read-only transaction whose snapshot further transactions import, so that they see the same
+     * moment (exported snapshots exist since 9.2).
+     */
+    @Override
+    public ConsistentReadGenerator consistentReadGenerator() {
+        return new ConsistentReadGenerator() {
+
+            private static final String READ_ONLY = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY";
+
+            @Override
+            public Sharing sharing() {
+                return Sharing.CONNECTIONS;
+            }
+
+            @Override
+            public List<String> begin() {
+                return List.of(READ_ONLY);
+            }
+
+            @Override
+            public Optional<String> momentQuery() {
+                return Optional.of("SELECT pg_export_snapshot()");
+            }
+
+            @Override
+            public List<String> join(String moment) {
+                StringBuilder snapshot = new StringBuilder("SET TRANSACTION SNAPSHOT ");
+                quoteStringLiteral(snapshot, moment);
+                return List.of(READ_ONLY, snapshot.toString());
+            }
+        };
+    }
+
+    /**
+     * Page ranges by {@code ctid}, for plain and materialized tables only: a view or a foreign table has no pages,
+     * and the parent of a partitioned table holds none itself. From 14 a range of {@code ctid} is read as a TID range
+     * scan, which touches only its pages; before 14 every range would scan the whole table, so none is offered. The
+     * page count comes from the size of the relation, not from the statistics, so a table never analysed is split as
+     * well.
+     */
+    @Override
+    public ReadSplitGenerator readSplitGenerator() {
+        final boolean tidRange = dialectVersion.isUnknownOrAtLeast(14, 0);
+        return new ReadSplitGenerator() {
+
+            @Override
+            public List<String> rangesQueries(TableReference table, int parts) {
+                if (!tidRange) {
+                    return List.of();
+                }
+                int n = Math.max(1, parts);
+                return List.of("SELECT '(' || b || ',0)' FROM (SELECT pages, GREATEST(1, ceil(pages::numeric / " + n
+                        + "))::bigint AS step FROM (SELECT pg_relation_size(c.oid) / current_setting('block_size')::bigint AS pages"
+                        + " FROM pg_class c WHERE c.oid = to_regclass(" + regclass(table) + ") AND c.relkind IN ('r', 'm')) s) t,"
+                        + " generate_series(t.step, t.pages - 1, t.step) AS b ORDER BY b");
+            }
+
+            @Override
+            public Optional<String> range(String reference, String lower, String upper) {
+                if (!tidRange) {
+                    return Optional.empty();
+                }
+                StringBuilder sb = new StringBuilder();
+                if (lower != null) {
+                    sb.append(reference).append(".ctid >= '").append(lower).append("'::tid");
+                }
+                if (upper != null) {
+                    sb.append(lower != null ? " AND " : "").append(reference).append(".ctid < '").append(upper).append("'::tid");
+                }
+                return Optional.of(sb.isEmpty() ? "TRUE" : sb.toString());
+            }
+        };
+    }
+
+    /** {@code reltuples} is -1 for a table never analysed; the size is exact. */
+    @Override
+    public TableStatisticsGenerator tableStatisticsGenerator() {
+        return new TableStatisticsGenerator() {
+
+            @Override
+            public Optional<String> estimateQuery(TableReference table) {
+                return Optional.of("SELECT c.reltuples::bigint, pg_relation_size(c.oid) FROM pg_class c WHERE c.oid = to_regclass("
+                        + regclass(table) + ")");
+            }
+        };
+    }
+
+    /** The table as a text literal {@code to_regclass} resolves: its quoted, qualified name. */
+    private String regclass(TableReference table) {
+        StringBuilder sb = new StringBuilder();
+        quoteStringLiteral(sb, qualified(table));
+        return sb.toString();
     }
 
     @Override
