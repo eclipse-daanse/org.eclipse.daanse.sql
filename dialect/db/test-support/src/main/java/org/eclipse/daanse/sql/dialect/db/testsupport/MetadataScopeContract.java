@@ -13,12 +13,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.io.PrintWriter;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,6 +29,9 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.logging.Logger;
+
+import javax.sql.DataSource;
 
 import org.eclipse.daanse.sql.jdbc.api.MetadataProvider;
 import org.eclipse.daanse.sql.jdbc.api.MetadataScope;
@@ -329,6 +334,104 @@ public abstract class MetadataScopeContract {
         }
         assertThat(calls.calls()).isNotEmpty().noneMatch(call -> call.schema() != null && system.contains(call.schema())
                 || call.catalog() != null && system.contains(call.catalog()));
+    }
+
+    /**
+     * Read on three connections at once, a snapshot is the one read on one: the administrator's in
+     * both scopes, and {@code clerk}'s, whose further connections are {@code clerk}'s too. Both read
+     * the schemas that are not the database's own, which the database changes by itself, as Oracle
+     * counts up a sequence of its event log.
+     */
+    @Test
+    void aSnapshotReadOnSeveralConnectionsIsTheOneReadOnOne() throws SQLException {
+        SchemaFilter own = (name, system) -> !system;
+        for (MetadataScope scope : MetadataScope.values()) {
+            Opened admins = new Opened(this::admin);
+            try (Connection admin = admin()) {
+                MetaInfo one = new DatabaseServiceImpl().createMetaInfo(admin, provider(scope), false, own);
+                MetaInfo several = new DatabaseServiceImpl().createMetaInfo(admin, provider(scope), false, own,
+                        admins, 3);
+
+                assertSame("administrator in scope " + scope, several, one);
+            }
+            assertThat(admins.count).as("further connections").isBetween(1, 2);
+        }
+        Opened clerks = new Opened(this::clerk);
+        try (Connection clerk = clerk()) {
+            MetaInfo one = new DatabaseServiceImpl().createMetaInfo(clerk, provider(MetadataScope.USER), false, own);
+            MetaInfo several = new DatabaseServiceImpl().createMetaInfo(clerk, provider(MetadataScope.USER), false,
+                    own, clerks, 3);
+
+            assertSame("clerk", several, one);
+        }
+        assertThat(clerks.count).as("further connections").isBetween(1, 2);
+    }
+
+    /** {@code actual} is {@code expected}, field by field; a difference is named by its path alone. */
+    private static void assertSame(String as, MetaInfo actual, MetaInfo expected) {
+        assertThat(inventory(expected, "shop")).as(as).isNotEmpty();
+        assertThat(actual).as(as).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    /** Opens a connection. */
+    @FunctionalInterface
+    private interface Opener {
+        Connection open() throws SQLException;
+    }
+
+    /** The connections of {@code opener} as a source, counted. */
+    private static final class Opened implements DataSource {
+
+        private final Opener opener;
+        private int count;
+
+        Opened(Opener opener) {
+            this.opener = opener;
+        }
+
+        @Override
+        public synchronized Connection getConnection() throws SQLException {
+            count++;
+            return opener.open();
+        }
+
+        @Override
+        public Connection getConnection(String username, String password) throws SQLException {
+            throw new SQLFeatureNotSupportedException();
+        }
+
+        @Override
+        public PrintWriter getLogWriter() {
+            return null;
+        }
+
+        @Override
+        public void setLogWriter(PrintWriter out) {
+        }
+
+        @Override
+        public void setLoginTimeout(int seconds) {
+        }
+
+        @Override
+        public int getLoginTimeout() {
+            return 0;
+        }
+
+        @Override
+        public Logger getParentLogger() throws SQLFeatureNotSupportedException {
+            throw new SQLFeatureNotSupportedException();
+        }
+
+        @Override
+        public <T> T unwrap(Class<T> iface) throws SQLException {
+            throw new SQLException("not a wrapper");
+        }
+
+        @Override
+        public boolean isWrapperFor(Class<?> iface) {
+            return false;
+        }
     }
 
     /**

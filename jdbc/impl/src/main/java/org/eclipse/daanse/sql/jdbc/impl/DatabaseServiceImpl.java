@@ -186,6 +186,15 @@ public class DatabaseServiceImpl implements DatabaseService {
     @Override
     public MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict,
             SchemaFilter schemas) throws SQLException {
+        return createMetaInfo(connection, metadataProvider, strict, schemas, null, 1);
+    }
+
+    @Override
+    public MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict,
+            SchemaFilter schemas, DataSource further, int parallelism) throws SQLException {
+        if (parallelism < 1) {
+            throw new IllegalArgumentException("parallelism " + parallelism + " is less than 1");
+        }
         DatabaseMetaData databaseMetaData = connection.getMetaData();
         MetadataScope requested = metadataProvider.scope();
         MetadataScope effective = metadataProvider.effectiveScope(connection);
@@ -199,7 +208,8 @@ public class DatabaseServiceImpl implements DatabaseService {
                     product, requested, metadataProvider.scopeRequirement(), effective);
             provider = metadataProvider.withScope(effective);
         }
-        return readMetaInfoWithProvider(connection, databaseMetaData, provider, requested, schemas);
+        return readMetaInfoWithProvider(connection, databaseMetaData, provider, requested, schemas, further,
+                parallelism);
     }
 
     protected MetaInfo readMetaInfoWithProvider(Connection connection, DatabaseMetaData databaseMetaData,
@@ -214,11 +224,21 @@ public class DatabaseServiceImpl implements DatabaseService {
     protected MetaInfo readMetaInfoWithProvider(Connection connection, DatabaseMetaData databaseMetaData,
             MetadataProvider provider, MetadataScope requested) throws SQLException {
         return readMetaInfoWithProvider(connection, databaseMetaData, provider, requested,
-                SchemaFilter.EVERY_SCHEMA);
+                SchemaFilter.EVERY_SCHEMA, null, 1);
     }
 
     private MetaInfo readMetaInfoWithProvider(Connection connection, DatabaseMetaData databaseMetaData,
-            MetadataProvider provider, MetadataScope requested, SchemaFilter filter) throws SQLException {
+            MetadataProvider provider, MetadataScope requested, SchemaFilter filter, DataSource further,
+            int parallelism) throws SQLException {
+        try (Readers readers = new Readers(connection, databaseMetaData, further, parallelism)) {
+            return readMetaInfoWithProvider(readers, provider, requested, filter);
+        }
+    }
+
+    private MetaInfo readMetaInfoWithProvider(Readers readers, MetadataProvider provider, MetadataScope requested,
+            SchemaFilter filter) throws SQLException {
+        Connection connection = readers.first().connection();
+        DatabaseMetaData databaseMetaData = readers.first().metaData();
         Steps steps = new Steps();
 
         // Standard metadata (always via JDBC)
@@ -261,20 +281,20 @@ public class DatabaseServiceImpl implements DatabaseService {
             // The schemas of the scope decide, not the driver, which reads as the user does: a
             // provider that reads the tables itself gives them schema by schema.
             List<String> scopeSchemas = schemas.stream().map(SchemaReference::name).distinct().toList();
-            providerTables = eachSchemaIfSupported(steps, reach, scopeSchemas,
-                    s -> provider.getAllTableDefinitions(connection, null, s, null, null));
-            tables = providerTables.isPresent() ? providerTables.get() : jdbcTables(databaseMetaData, reach);
+            providerTables = eachSchemaIfSupported(readers, steps, reach, scopeSchemas,
+                    (lane, s) -> provider.getAllTableDefinitions(lane.connection(), null, s, null, null));
+            tables = providerTables.isPresent() ? providerTables.get() : jdbcTables(readers, reach);
             tables = reach.kept(tables, td -> td.table().schema());
             tableSchemas = union(scopeSchemas, schemaNamesOf(tables));
         } else {
-            tables = jdbcTables(databaseMetaData, reach);
+            tables = jdbcTables(readers, reach);
             // The tables come from every schema, and the current schema may hold sequences or
             // routines without holding a table.
             tableSchemas = schemaNames(tables, connection, reach);
             // BULK: Tables — a provider that reads the tables itself gives them, schema by schema, as
             // it gives the columns: SQL Server's driver reports no comments, Oracle's only on request.
-            providerTables = eachSchemaIfSupported(steps, reach, tableSchemas,
-                    s -> provider.getAllTableDefinitions(connection, null, s, null, null));
+            providerTables = eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                    (lane, s) -> provider.getAllTableDefinitions(lane.connection(), null, s, null, null));
             if (providerTables.isPresent()) {
                 tables = reach.kept(providerTables.get(), td -> td.table().schema());
             }
@@ -284,39 +304,41 @@ public class DatabaseServiceImpl implements DatabaseService {
         // avoids the COLUMN_DEF LONG quirk that breaks DatabaseMetaData.getColumns).
         steps.begin("columns");
         List<ColumnDefinition> columns;
-        Optional<List<ColumnDefinition>> providerColumns = eachSchemaIfSupported(steps, reach, tableSchemas,
-                s -> provider.getAllColumnDefinitions(connection, null, s, null, null));
+        Optional<List<ColumnDefinition>> providerColumns = eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                (lane, s) -> provider.getAllColumnDefinitions(lane.connection(), null, s, null, null));
         if (providerColumns.isPresent()) {
             columns = providerColumns.get();
         } else {
-            columns = jdbcColumns(databaseMetaData, provider, reach);
+            columns = jdbcColumns(readers, provider, reach);
         }
         steps.done(Source.of(providerColumns), columns.size(), tableSchemas.size());
 
         // BULK: Indexes — dialect-optimized or fallback to per-table JDBC
         steps.begin("indexes");
         List<IndexInfo> indexInfos;
-        Optional<List<IndexInfo>> providerIndexes = eachSchemaIfSupported(steps, reach, tableSchemas,
-                s -> provider.getAllIndexInfo(connection, null, s));
+        Optional<List<IndexInfo>> providerIndexes = eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                (lane, s) -> provider.getAllIndexInfo(lane.connection(), null, s));
         if (providerIndexes.isPresent()) {
             indexInfos = providerIndexes.get();
         } else {
-            indexInfos = getIndexInfo(databaseMetaData, jdbcTables(databaseMetaData, reach), steps);
+            indexInfos = getIndexInfo(readers, jdbcTables(readers, reach), steps);
         }
         steps.done(Source.of(providerIndexes), indexInfos, DatabaseServiceImpl::indexCount, tableSchemas.size());
 
         // BULK: PrimaryKeys — dialect-optimized or fallback to per-table JDBC
         steps.begin("primary keys");
         List<PrimaryKey> primaryKeys;
-        Optional<List<PrimaryKey>> providerPKs = eachSchemaIfSupported(steps, reach, tableSchemas,
-                s -> provider.getAllPrimaryKeys(connection, null, s));
+        Optional<List<PrimaryKey>> providerPKs = eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                (lane, s) -> provider.getAllPrimaryKeys(lane.connection(), null, s));
         if (providerPKs.isPresent()) {
             primaryKeys = providerPKs.get();
         } else {
+            List<TableDefinition> ofTables = tables;
             primaryKeys = new ArrayList<>();
-            for (TableDefinition tableDefinition : tables) {
-                steps.table(tableDefinition.table(), tables.size());
-                PrimaryKey pk = getPrimaryKey(databaseMetaData, tableDefinition.table());
+            for (PrimaryKey pk : readers.each(tables, (lane, td) -> {
+                steps.table(td.table(), ofTables.size());
+                return getPrimaryKey(lane.metaData(), td.table());
+            })) {
                 if (pk != null) {
                     primaryKeys.add(pk);
                 }
@@ -327,16 +349,17 @@ public class DatabaseServiceImpl implements DatabaseService {
         // BULK: ImportedKeys — dialect-optimized or fallback to per-table JDBC
         steps.begin("foreign key columns");
         List<ImportedKey> importedKeys;
-        Optional<List<ImportedKey>> providerFKs = eachSchemaIfSupported(steps, reach, tableSchemas,
-                s -> provider.getAllImportedKeys(connection, null, s));
+        Optional<List<ImportedKey>> providerFKs = eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                (lane, s) -> provider.getAllImportedKeys(lane.connection(), null, s));
         if (providerFKs.isPresent()) {
             importedKeys = providerFKs.get();
         } else {
+            List<TableDefinition> ofTables = tables;
             importedKeys = new ArrayList<>();
-            for (TableDefinition tableDefinition : tables) {
-                steps.table(tableDefinition.table(), tables.size());
-                importedKeys.addAll(getImportedKeys(databaseMetaData, tableDefinition.table()));
-            }
+            readers.each(tables, (lane, td) -> {
+                steps.table(td.table(), ofTables.size());
+                return getImportedKeys(lane.metaData(), td.table());
+            }).forEach(importedKeys::addAll);
         }
         steps.done(Source.of(providerFKs), importedKeys.size(), tableSchemas.size());
 
@@ -346,47 +369,47 @@ public class DatabaseServiceImpl implements DatabaseService {
         List<String> everySchema = everySchema(tableSchemas, reach);
         steps.begin("triggers");
         List<Trigger> triggers =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllTriggers(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllTriggers(lane.connection(), null, s));
         steps.done(Source.PROVIDER, triggers.size(), tableSchemas.size());
         steps.begin("sequences");
         List<Sequence> sequences =
-                eachSchema(steps, reach, everySchema, s -> provider.getAllSequences(connection, null, s));
+                eachSchema(readers, steps, reach, everySchema, (lane, s) -> provider.getAllSequences(lane.connection(), null, s));
         steps.done(Source.PROVIDER, sequences.size(), everySchema.size());
         steps.begin("synonyms");
         List<Synonym> synonyms =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllSynonyms(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllSynonyms(lane.connection(), null, s));
         steps.done(Source.PROVIDER, synonyms.size(), tableSchemas.size());
         steps.begin("check constraints");
         List<CheckConstraint> checkConstraints =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllCheckConstraints(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllCheckConstraints(lane.connection(), null, s));
         steps.done(Source.PROVIDER, checkConstraints.size(), tableSchemas.size());
         steps.begin("unique constraints");
         List<UniqueConstraint> uniqueConstraints =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllUniqueConstraints(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllUniqueConstraints(lane.connection(), null, s));
         steps.done(Source.PROVIDER, uniqueConstraints.size(), tableSchemas.size());
         steps.begin("user-defined types");
         List<UserDefinedType> userDefinedTypes =
-                eachSchema(steps, reach, everySchema, s -> provider.getAllUserDefinedTypes(connection, null, s));
+                eachSchema(readers, steps, reach, everySchema, (lane, s) -> provider.getAllUserDefinedTypes(lane.connection(), null, s));
         steps.done(Source.PROVIDER, userDefinedTypes.size(), everySchema.size());
         steps.begin("view definitions");
         List<ViewDefinition> viewDefinitions =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllViewDefinitions(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllViewDefinitions(lane.connection(), null, s));
         steps.done(Source.PROVIDER, viewDefinitions.size(), tableSchemas.size());
         steps.begin("procedures");
         List<Procedure> procedures =
-                eachSchema(steps, reach, everySchema, s -> provider.getAllProcedures(connection, null, s));
+                eachSchema(readers, steps, reach, everySchema, (lane, s) -> provider.getAllProcedures(lane.connection(), null, s));
         steps.done(Source.PROVIDER, procedures.size(), everySchema.size());
         steps.begin("functions");
         List<Function> functions =
-                eachSchema(steps, reach, everySchema, s -> provider.getAllFunctions(connection, null, s));
+                eachSchema(readers, steps, reach, everySchema, (lane, s) -> provider.getAllFunctions(lane.connection(), null, s));
         steps.done(Source.PROVIDER, functions.size(), everySchema.size());
         steps.begin("materialized views");
         List<MaterializedView> materializedViews =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllMaterializedViews(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllMaterializedViews(lane.connection(), null, s));
         steps.done(Source.PROVIDER, materializedViews.size(), tableSchemas.size());
         steps.begin("partitions");
         List<Partition> partitions =
-                eachSchema(steps, reach, tableSchemas, s -> provider.getAllPartitions(connection, null, s));
+                eachSchema(readers, steps, reach, tableSchemas, (lane, s) -> provider.getAllPartitions(lane.connection(), null, s));
         steps.done(Source.PROVIDER, partitions.size(), tableSchemas.size());
 
         // Deduplicate materialized views out of tables() and viewDefinitions(): Oracle's
@@ -417,8 +440,8 @@ public class DatabaseServiceImpl implements DatabaseService {
         // Privileges — only via dialect providers; the plain-JDBC path stays without them.
         steps.begin("table privileges");
         Optional<List<TablePrivilege>> providerTablePrivileges =
-                eachSchemaIfSupported(steps, reach, tableSchemas,
-                        s -> provider.getAllTablePrivileges(connection, null, s, null));
+                eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                        (lane, s) -> provider.getAllTablePrivileges(lane.connection(), null, s, null));
         List<TablePrivilege> tablePrivileges =
                 providerTablePrivileges.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerTablePrivileges), tablePrivileges.size(), tableSchemas.size());
@@ -428,11 +451,12 @@ public class DatabaseServiceImpl implements DatabaseService {
         // does not read them gives none for every table.
         boolean byProvider = false;
         int unread = 0;
-        for (TableDefinition td : tables) {
+        List<TableDefinition> ofTables = tables;
+        for (Optional<List<ColumnPrivilege>> ofTable : readers.each(tables, (lane, td) -> {
             String tpSchema = td.table().schema().map(SchemaReference::name).orElse(null);
-            steps.table(td.table(), tables.size());
-            Optional<List<ColumnPrivilege>> ofTable =
-                    provider.getColumnPrivileges(connection, null, tpSchema, td.table().name(), null);
+            steps.table(td.table(), ofTables.size());
+            return provider.getColumnPrivileges(lane.connection(), null, tpSchema, td.table().name(), null);
+        })) {
             if (ofTable.isPresent()) {
                 byProvider = true;
                 columnPrivileges.addAll(ofTable.get());
@@ -449,8 +473,8 @@ public class DatabaseServiceImpl implements DatabaseService {
 
         steps.begin("routine privileges");
         Optional<List<ObjectPrivilege>> providerObjectPrivileges =
-                eachSchemaIfSupported(steps, reach, tableSchemas,
-                        s -> provider.getAllObjectPrivileges(connection, null, s));
+                eachSchemaIfSupported(readers, steps, reach, tableSchemas,
+                        (lane, s) -> provider.getAllObjectPrivileges(lane.connection(), null, s));
         List<ObjectPrivilege> objectPrivileges =
                 providerObjectPrivileges.orElse(List.of());
         steps.done(Source.ofProviderAlone(providerObjectPrivileges), objectPrivileges.size(), tableSchemas.size());
@@ -490,9 +514,10 @@ public class DatabaseServiceImpl implements DatabaseService {
                 reach.systemSchemas());
         // The schemas each step went through: a database whose schemas are its catalogs lists none.
         if (LOGGER.isInfoEnabled()) {
-            LOGGER.info("Read {} in {} steps: {} schemas, {} tables and views, {} columns, {} routines",
-                    databaseInfo.databaseProductName(), steps.count(), tableSchemas.size(),
-                    tables.size() + materializedViews.size(), columns.size(), procedures.size() + functions.size());
+            LOGGER.info("Read {} in {} steps on {} connections: {} schemas, {} tables and views, {} columns, {} "
+                    + "routines", databaseInfo.databaseProductName(), steps.count(), readers.connections(),
+                    tableSchemas.size(), tables.size() + materializedViews.size(), columns.size(),
+                    procedures.size() + functions.size());
         }
         return new MetaInfoRecord(databaseInfo, structureInfo, identifierInfo, typeInfos,
                 reach.kept(indexInfos, i -> i.tableReference().schema()));
@@ -543,10 +568,10 @@ public class DatabaseServiceImpl implements DatabaseService {
         return List.copyOf(names);
     }
 
-    /** Reads the bulk metadata of one schema. */
+    /** Reads the bulk metadata of one schema on {@code lane}. */
     @FunctionalInterface
     private interface SchemaRead<T> {
-        T read(String schema) throws SQLException;
+        T read(Readers.Lane lane, String schema) throws SQLException;
     }
 
     /**
@@ -566,50 +591,58 @@ public class DatabaseServiceImpl implements DatabaseService {
     }
 
     /**
-     * {@code read} for every schema {@code reach} keeps, the results one after another, each once:
-     * the reads of two schemas can overlap, as Oracle reports a PUBLIC synonym with the schema it
-     * points into and with PUBLIC. Without schemas, once without one, unless {@code reach} left
-     * schemas out: read without a schema, a provider reads the connection's current one, which is
-     * then one of them.
+     * {@code read} for every schema {@code reach} keeps, on as many connections as {@code readers}
+     * reads on, the results one after another in the order of the schemas, each once: the reads of two
+     * schemas can overlap, as Oracle reports a PUBLIC synonym with the schema it points into and with
+     * PUBLIC. Without schemas, once without one, unless {@code reach} left schemas out: read without a
+     * schema, a provider reads the connection's current one, which is then one of them.
      * Each schema is logged at DEBUG as a part of the step {@code steps} reads.
      */
-    private static <T> List<T> eachSchema(Steps steps, Reach reach, List<String> schemas, SchemaRead<List<T>> read)
-            throws SQLException {
+    private static <T> List<T> eachSchema(Readers readers, Steps steps, Reach reach, List<String> schemas,
+            SchemaRead<List<T>> read) throws SQLException {
         if (schemas.isEmpty()) {
-            return reach.leftOutAny() ? List.of() : read.read(null);
+            return reach.leftOutAny() ? List.of() : read.read(readers.first(), null);
         }
+        List<String> kept = kept(reach, schemas);
+        List<List<T>> parts = readers.each(kept, read::read);
         Set<T> all = new LinkedHashSet<>();
-        for (String schema : schemas) {
-            if (!reach.keeps(schema)) {
-                continue;
-            }
-            List<T> part = read.read(schema);
-            LOGGER.debug("{}: {} in schema {}", steps.step(), part.size(), schema);
-            all.addAll(part);
+        for (int i = 0; i < kept.size(); i++) {
+            LOGGER.debug("{}: {} in schema {}", steps.step(), parts.get(i).size(), kept.get(i));
+            all.addAll(parts.get(i));
         }
         return List.copyOf(all);
+    }
+
+    /** Those of {@code schemas} {@code reach} keeps, asked on this thread. */
+    private static List<String> kept(Reach reach, List<String> schemas) {
+        List<String> kept = new ArrayList<>(schemas.size());
+        for (String schema : schemas) {
+            if (reach.keeps(schema)) {
+                kept.add(schema);
+            }
+        }
+        return kept;
     }
 
     /**
      * As {@link #eachSchema}, for the bulk methods a provider may not support: empty when it does
      * not, so the caller falls back to plain JDBC.
      */
-    private static <T> Optional<List<T>> eachSchemaIfSupported(Steps steps, Reach reach, List<String> schemas,
-            SchemaRead<Optional<List<T>>> read) throws SQLException {
+    private static <T> Optional<List<T>> eachSchemaIfSupported(Readers readers, Steps steps, Reach reach,
+            List<String> schemas, SchemaRead<Optional<List<T>>> read) throws SQLException {
         if (schemas.isEmpty()) {
-            return reach.leftOutAny() ? Optional.of(List.of()) : read.read(null);
+            return reach.leftOutAny() ? Optional.of(List.of()) : read.read(readers.first(), null);
         }
+        List<String> kept = kept(reach, schemas);
+        List<Optional<List<T>>> parts = readers.each(kept, read::read);
         Set<T> all = new LinkedHashSet<>();
-        for (String schema : schemas) {
-            if (!reach.keeps(schema)) {
-                continue;
-            }
-            Optional<List<T>> part = read.read(schema);
+        for (int i = 0; i < kept.size(); i++) {
+            Optional<List<T>> part = parts.get(i);
             if (part.isEmpty()) {
                 LOGGER.debug("{}: not read by the provider", steps.step());
                 return Optional.empty();
             }
-            LOGGER.debug("{}: {} in schema {}", steps.step(), part.get().size(), schema);
+            LOGGER.debug("{}: {} in schema {}", steps.step(), part.get().size(), kept.get(i));
             all.addAll(part.get());
         }
         return Optional.of(List.copyOf(all));
@@ -697,8 +730,8 @@ public class DatabaseServiceImpl implements DatabaseService {
             }
         }
 
-        /** The step reads {@code table} next, of {@code of} tables it reads one by one. */
-        void table(TableReference table, int of) {
+        /** The step reads {@code table} next, of {@code of} tables it reads one by one, on any thread. */
+        synchronized void table(TableReference table, int of) {
             tables++;
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("{}: table {}.{}, {} of {}", step, table.schema().map(SchemaReference::name).orElse(null),
@@ -902,42 +935,46 @@ public class DatabaseServiceImpl implements DatabaseService {
         }
     }
 
-    /** The tables of the schemas {@code reach} reads, as JDBC reports them. */
-    private List<TableDefinition> jdbcTables(DatabaseMetaData databaseMetaData, Reach reach) throws SQLException {
+    /** The tables of the schemas {@code reach} reads, as JDBC reports them, schema by schema on {@code readers}. */
+    private List<TableDefinition> jdbcTables(Readers readers, Reach reach) throws SQLException {
         if (reach.places() == null) {
-            return reach.kept(getTableDefinitions(databaseMetaData), td -> td.table().schema());
+            return reach.kept(getTableDefinitions(readers.first().metaData()), td -> td.table().schema());
         }
         List<TableDefinition> tables = new ArrayList<>();
-        for (Place place : reach.places()) {
-            for (TableDefinition td : getTableDefinitions(databaseMetaData, place.catalog(), place.schemaPattern(),
+        readers.each(reach.places(), (lane, place) -> {
+            List<TableDefinition> held = new ArrayList<>();
+            for (TableDefinition td : getTableDefinitions(lane.metaData(), place.catalog(), place.schemaPattern(),
                     null, null)) {
                 if (place.holds(td.table().schema())) {
-                    tables.add(td);
+                    held.add(td);
                 }
             }
-        }
+            return held;
+        }).forEach(tables::addAll);
         return List.copyOf(tables);
     }
 
     /**
-     * The columns of the schemas {@code reach} reads, as JDBC reports them, their type codes read with
-     * the codes {@code provider} knows.
+     * The columns of the schemas {@code reach} reads, as JDBC reports them, schema by schema on
+     * {@code readers}, their type codes read with the codes {@code provider} knows.
      */
-    private List<ColumnDefinition> jdbcColumns(DatabaseMetaData databaseMetaData, MetadataProvider provider,
-            Reach reach) throws SQLException {
+    private List<ColumnDefinition> jdbcColumns(Readers readers, MetadataProvider provider, Reach reach)
+            throws SQLException {
         if (reach.places() == null) {
-            return reach.kept(getColumnDefinitions(databaseMetaData, provider),
+            return reach.kept(getColumnDefinitions(readers.first().metaData(), provider),
                     c -> c.column().table().flatMap(TableReference::schema));
         }
         List<ColumnDefinition> columns = new ArrayList<>();
-        for (Place place : reach.places()) {
-            for (ColumnDefinition column : getColumnDefinitions(databaseMetaData, provider, place.catalog(),
+        readers.each(reach.places(), (lane, place) -> {
+            List<ColumnDefinition> held = new ArrayList<>();
+            for (ColumnDefinition column : getColumnDefinitions(lane.metaData(), provider, place.catalog(),
                     place.schemaPattern(), null, null)) {
                 if (place.holds(column.column().table().flatMap(TableReference::schema))) {
-                    columns.add(column);
+                    held.add(column);
                 }
             }
-        }
+            return held;
+        }).forEach(columns::addAll);
         return List.copyOf(columns);
     }
 
@@ -962,9 +999,13 @@ public class DatabaseServiceImpl implements DatabaseService {
         List<TypeInfo> typeInfos = getTypeInfo(databaseMetaData, MetadataProvider.EMPTY);
         steps.done(Source.JDBC, typeInfos.size());
         Reach reach = jdbcReach(databaseMetaData, filter, steps);
-        StructureInfo structureInfo = getStructureInfo(databaseMetaData, reach, steps);
-        steps.begin("indexes");
-        List<IndexInfo> indexInfos = getIndexInfo(databaseMetaData, jdbcTables(databaseMetaData, reach), steps);
+        StructureInfo structureInfo;
+        List<IndexInfo> indexInfos;
+        try (Readers readers = Readers.one(databaseMetaData)) {
+            structureInfo = getStructureInfo(readers, reach, steps);
+            steps.begin("indexes");
+            indexInfos = getIndexInfo(readers, jdbcTables(readers, reach), steps);
+        }
         steps.done(Source.JDBC, indexInfos, DatabaseServiceImpl::indexCount, structureInfo.schemas().size());
         if (LOGGER.isInfoEnabled()) {
             LOGGER.info("Read {} in {} steps: {} schemas, {} tables and views, {} columns",
@@ -977,62 +1018,34 @@ public class DatabaseServiceImpl implements DatabaseService {
     public List<IndexInfo> getIndexInfo(DatabaseMetaData databaseMetaData) throws SQLException {
         Steps steps = new Steps();
         steps.begin("indexes");
-        return getIndexInfo(databaseMetaData, getTableDefinitions(databaseMetaData), steps);
+        try (Readers readers = Readers.one(databaseMetaData)) {
+            return getIndexInfo(readers, getTableDefinitions(databaseMetaData), steps);
+        }
     }
 
-    /** The indexes of {@code tables}, asked table by table. */
-    private List<IndexInfo> getIndexInfo(DatabaseMetaData databaseMetaData, List<TableDefinition> tables, Steps steps)
+    /** The indexes of one table, or why they are not read. */
+    private record TableIndexes(IndexInfo indexes, SQLException failure) {
+    }
+
+    /** The indexes of {@code tables}, asked table by table on {@code readers}. */
+    private List<IndexInfo> getIndexInfo(Readers readers, List<TableDefinition> tables, Steps steps)
             throws SQLException {
+        List<TableIndexes> read = readers.each(tables, (lane, td) -> {
+            steps.table(td.table(), tables.size());
+            return indexesOf(lane.metaData(), td.table());
+        });
         List<IndexInfo> indexInfos = new ArrayList<>();
         int unread = 0;
         SQLException first = null;
-        for (TableDefinition tableDefinition : tables) {
-            steps.table(tableDefinition.table(), tables.size());
-            String catalog = null;
-            String schema = null;
-            TableReference table = tableDefinition.table();
-            List<IndexInfoItem> indexInfoItems = new ArrayList<>();
-            Optional<SchemaReference> oSchema = table.schema();
-            if (oSchema.isPresent()) {
-                SchemaReference sr = oSchema.get();
-                schema = oSchema.get().name();
-                if (sr.catalog().isPresent()) {
-                    catalog = sr.catalog().get().name();
+        for (TableIndexes ofTable : read) {
+            if (ofTable.failure() == null) {
+                indexInfos.add(ofTable.indexes());
+            } else {
+                unread++;
+                if (first == null) {
+                    first = ofTable.failure();
                 }
             }
-            try (ResultSet resultSet = databaseMetaData.getIndexInfo(catalog, schema, table.name(), false, true)) {
-                while (resultSet.next()) {
-                    boolean nonUnique = resultSet.getBoolean(INDEX_NON_UNIQUE);
-                    Optional<String> indexName = Optional.ofNullable(resultSet.getString(INDEX_NAME));
-                    int type = resultSet.getInt(INDEX_TYPE);
-                    int ordinalPosition = resultSet.getInt(INDEX_ORDINAL_POSITION);
-                    String columnNameStr = resultSet.getString(INDEX_COLUMN_NAME);
-                    Optional<ColumnReference> colRef = Optional.ofNullable(columnNameStr)
-                            .map(cn -> new ColumnReference(Optional.of(table), cn));
-                    String ascOrDesc = resultSet.getString(INDEX_ASC_OR_DESC);
-                    Optional<Boolean> ascending = ascOrDesc == null ? Optional.empty() :
-                            Optional.of("A".equalsIgnoreCase(ascOrDesc));
-                    long cardinality = resultSet.getLong(INDEX_CARDINALITY);
-                    long pages = resultSet.getLong(INDEX_PAGES);
-                    Optional<String> filterCondition = Optional.ofNullable(resultSet.getString(INDEX_FILTER_CONDITION));
-
-                    IndexInfoItem.IndexType indexType = IndexInfoItem.IndexType.of(type);
-                    indexInfoItems.add(new IndexInfoItemRecord(indexName, indexType, colRef, ordinalPosition,
-                            ascending, cardinality, pages, filterCondition, !nonUnique));
-                }
-            } catch (SQLException e) {
-                if (LOGGER.isWarnEnabled()) {
-                    unread++;
-                    if (first == null) {
-                        first = e;
-                    }
-                }
-                LOGGER.debug("indexes: {}.{}.{} not read: {} (SQLState {})", catalog, schema, table.name(),
-                        e.getMessage(), e.getSQLState());
-
-                continue;
-            }
-            indexInfos.add(new IndexInfoRecord(table, indexInfoItems));
         }
         if (first != null) {
             LOGGER.warn("indexes: {} of {} tables not read, the snapshot lacks their indexes: {} (SQLState {})", unread,
@@ -1041,10 +1054,53 @@ public class DatabaseServiceImpl implements DatabaseService {
         return List.copyOf(indexInfos);
     }
 
+    /** The indexes of {@code table}, or the failure to read them, logged at DEBUG. */
+    private static TableIndexes indexesOf(DatabaseMetaData databaseMetaData, TableReference table) {
+        String catalog = null;
+        String schema = null;
+        List<IndexInfoItem> indexInfoItems = new ArrayList<>();
+        Optional<SchemaReference> oSchema = table.schema();
+        if (oSchema.isPresent()) {
+            SchemaReference sr = oSchema.get();
+            schema = oSchema.get().name();
+            if (sr.catalog().isPresent()) {
+                catalog = sr.catalog().get().name();
+            }
+        }
+        try (ResultSet resultSet = databaseMetaData.getIndexInfo(catalog, schema, table.name(), false, true)) {
+            while (resultSet.next()) {
+                boolean nonUnique = resultSet.getBoolean(INDEX_NON_UNIQUE);
+                Optional<String> indexName = Optional.ofNullable(resultSet.getString(INDEX_NAME));
+                int type = resultSet.getInt(INDEX_TYPE);
+                int ordinalPosition = resultSet.getInt(INDEX_ORDINAL_POSITION);
+                String columnNameStr = resultSet.getString(INDEX_COLUMN_NAME);
+                Optional<ColumnReference> colRef = Optional.ofNullable(columnNameStr)
+                        .map(cn -> new ColumnReference(Optional.of(table), cn));
+                String ascOrDesc = resultSet.getString(INDEX_ASC_OR_DESC);
+                Optional<Boolean> ascending = ascOrDesc == null ? Optional.empty() :
+                        Optional.of("A".equalsIgnoreCase(ascOrDesc));
+                long cardinality = resultSet.getLong(INDEX_CARDINALITY);
+                long pages = resultSet.getLong(INDEX_PAGES);
+                Optional<String> filterCondition = Optional.ofNullable(resultSet.getString(INDEX_FILTER_CONDITION));
+
+                IndexInfoItem.IndexType indexType = IndexInfoItem.IndexType.of(type);
+                indexInfoItems.add(new IndexInfoItemRecord(indexName, indexType, colRef, ordinalPosition,
+                        ascending, cardinality, pages, filterCondition, !nonUnique));
+            }
+        } catch (SQLException e) {
+            LOGGER.debug("indexes: {}.{}.{} not read: {} (SQLState {})", catalog, schema, table.name(),
+                    e.getMessage(), e.getSQLState());
+            return new TableIndexes(null, e);
+        }
+        return new TableIndexes(new IndexInfoRecord(table, indexInfoItems), null);
+    }
+
     protected StructureInfo getStructureInfo(DatabaseMetaData databaseMetaData) throws SQLException {
         Steps steps = new Steps();
-        return getStructureInfo(databaseMetaData, jdbcReach(databaseMetaData, SchemaFilter.EVERY_SCHEMA, steps),
-                steps);
+        Reach reach = jdbcReach(databaseMetaData, SchemaFilter.EVERY_SCHEMA, steps);
+        try (Readers readers = Readers.one(databaseMetaData)) {
+            return getStructureInfo(readers, reach, steps);
+        }
     }
 
     /**
@@ -1062,15 +1118,15 @@ public class DatabaseServiceImpl implements DatabaseService {
     }
 
     /** The structure of the catalogs and schemas {@code reach} reaches, through JDBC alone. */
-    private StructureInfo getStructureInfo(DatabaseMetaData databaseMetaData, Reach reach, Steps steps)
-            throws SQLException {
+    private StructureInfo getStructureInfo(Readers readers, Reach reach, Steps steps) throws SQLException {
+        DatabaseMetaData databaseMetaData = readers.first().metaData();
         List<CatalogReference> catalogs = reach.catalogs();
         List<SchemaReference> schemas = reach.schemas();
         steps.begin("tables");
-        List<TableDefinition> tables = jdbcTables(databaseMetaData, reach);
+        List<TableDefinition> tables = jdbcTables(readers, reach);
         steps.done(Source.JDBC, tables.size());
         steps.begin("columns");
-        List<ColumnDefinition> columns = jdbcColumns(databaseMetaData, MetadataProvider.EMPTY, reach);
+        List<ColumnDefinition> columns = jdbcColumns(readers, MetadataProvider.EMPTY, reach);
         steps.done(Source.JDBC, columns.size());
 
         steps.begin("primary keys and foreign key columns");

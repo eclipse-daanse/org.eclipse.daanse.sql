@@ -124,6 +124,39 @@ public interface SnapshotBuilder {
     }
 
     /**
+     * As {@link #createMetaInfo(Connection, MetadataProvider, boolean, SchemaFilter)}, on up to
+     * {@code parallelism} connections at once: {@code connection} and as many more of {@code further}.
+     * A step that asks schema by schema or table by table asks on all of them; its parts are joined in
+     * the order they are asked for, so the snapshot is the one a reading on {@code connection} alone
+     * gives. The further connections are opened when a step first needs them and closed before this
+     * returns; a pool must give that many at once, and where {@code further} gives fewer, the reading
+     * goes on with those it gave. Every connection of {@code further} must reach the database of
+     * {@code connection} as its user: a source that opens a private in-memory database per connection
+     * must not be given.
+     * <p>
+     * The default implementation reads on {@code connection} alone.
+     *
+     * @param connection       caller-managed connection (not closed by this method)
+     * @param metadataProvider dialect-specific provider, in the scope to read in
+     * @param strict           whether to fail instead of reading in another scope
+     * @param schemas          the schemas to read
+     * @param further          where the further connections come from; {@code null}: none
+     * @param parallelism      how many connections are read on at most, {@code 1} or more
+     * @return MetaInfo snapshot
+     * @throws IllegalArgumentException where {@code parallelism} is less than {@code 1}
+     * @throws MetadataScopeException   where {@code strict} and the connection may not read in the
+     *                                  scope of {@code metadataProvider}
+     * @throws SQLException             on database access error
+     */
+    default MetaInfo createMetaInfo(Connection connection, MetadataProvider metadataProvider, boolean strict,
+            SchemaFilter schemas, DataSource further, int parallelism) throws SQLException {
+        if (parallelism < 1) {
+            throw new IllegalArgumentException("parallelism " + parallelism + " is less than 1");
+        }
+        return createMetaInfo(connection, metadataProvider, strict, schemas);
+    }
+
+    /**
      * As {@link #createMetaInfo(Connection)}, through the JDBC metadata alone, reading only the schemas
      * {@code schemas} accepts, as {@link #createMetaInfo(Connection, MetadataProvider, boolean, SchemaFilter)}
      * describes. Without a provider no schema counts as one the database keeps for itself. The default
