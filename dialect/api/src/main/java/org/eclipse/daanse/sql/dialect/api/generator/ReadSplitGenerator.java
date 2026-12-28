@@ -1,0 +1,50 @@
+/*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ *
+ * This program and the accompanying materials are made
+ * available under the terms of the Eclipse Public License 2.0
+ * which is available at https://www.eclipse.org/legal/epl-2.0/
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ *
+ * Contributors:
+ *   SmartCity Jena - initial
+ *   Stefan Bischof (bipolis.org) - initial
+ */
+package org.eclipse.daanse.sql.dialect.api.generator;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.eclipse.daanse.sql.model.schema.TableReference;
+
+/**
+ * Statements that cut the rows of a table into ranges by where they are stored, so that several connections read one
+ * table at the same time and each reads only its own range. A database without such ranges offers none; a reader then
+ * splits by a key, or reads the table whole.
+ */
+public interface ReadSplitGenerator {
+
+    /**
+     * Queries that cut {@code table} into about {@code parts} ranges, to be tried in order until one runs and gives
+     * bounds: each gives the bounds between the ranges, one text per row, in the order of storage. The first range
+     * ends before the first bound, the last starts at the last bound; no row from any of them means one range. A
+     * table without storage of its own (a view, a foreign table) gives no row.
+     *
+     * @param table the table as the database stores its name
+     * @return the queries, the best first; empty when the database reads no such ranges
+     */
+    default List<String> rangesQueries(TableReference table, int parts) {
+        return List.of();
+    }
+
+    /**
+     * A condition that keeps the rows of {@code reference} stored from bound {@code lower}, inclusive, to bound
+     * {@code upper}, exclusive; {@code null} leaves that end open.
+     *
+     * @param reference how the statement names the table, already quoted: its alias or its name
+     */
+    default Optional<String> range(String reference, String lower, String upper) {
+        return Optional.empty();
+    }
+}

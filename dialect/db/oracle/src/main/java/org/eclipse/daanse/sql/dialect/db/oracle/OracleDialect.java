@@ -36,24 +36,27 @@ import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 
 import org.eclipse.daanse.sql.dialect.api.DialectInitData;
+import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineSignature;
 import org.eclipse.daanse.sql.model.schema.ColumnDefinition;
+import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
+import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
+import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
+import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 import org.eclipse.daanse.sql.model.schema.ColumnMetaData;
 import org.eclipse.daanse.sql.model.schema.TableReference;
 import org.eclipse.daanse.sql.model.schema.Trigger;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerEvent;
 import org.eclipse.daanse.sql.model.schema.Trigger.TriggerTiming;
 import org.eclipse.daanse.sql.model.sql.BitOperation;
-import org.eclipse.daanse.sql.dialect.api.generator.KnownFunction;
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
-import org.eclipse.daanse.sql.dialect.api.generator.ReturningGenerator;
-import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
+import org.eclipse.daanse.sql.dialect.api.generator.ReadSplitGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.TableStatisticsGenerator;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.model.type.BestFitColumnType;
-import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
-import org.eclipse.daanse.sql.dialect.db.common.DialectUtil;
 
 /**
  * @author jhyde
@@ -173,6 +176,107 @@ public class OracleDialect extends AbstractJdbcDialect {
     @Override
     public int maxInsertRows() {
         return 1;
+    }
+
+    /**
+     * Every statement names one system change number ({@code AS OF SCN}). The first connection reads the number with
+     * {@code TIMESTAMP_TO_SCN(SYSTIMESTAMP)}, which needs no right and lies a few seconds behind the newest change, in
+     * a read-only transaction. A user reads its own tables as of the number without any grant, another owner's table
+     * with that owner's {@code GRANT FLASHBACK ON <table>}; a table without it, or one created or changed in its
+     * definition after the number, refuses, and the reads then run on the first connection, whose read-only
+     * transaction holds one moment.
+     */
+    @Override
+    public ConsistentReadGenerator consistentReadGenerator() {
+        return new ConsistentReadGenerator() {
+
+            @Override
+            public Sharing sharing() {
+                return Sharing.STATEMENTS;
+            }
+
+            @Override
+            public List<String> begin() {
+                return List.of("SET TRANSACTION READ ONLY");
+            }
+
+            @Override
+            public Optional<String> momentQuery() {
+                return Optional.of("SELECT TIMESTAMP_TO_SCN(SYSTIMESTAMP) FROM DUAL");
+            }
+
+            @Override
+            public String tableAt(String table, String moment) {
+                return table + " AS OF SCN " + Long.parseLong(moment.trim());
+            }
+        };
+    }
+
+    /**
+     * ROWID ranges from a sample of the table, of blocks or, for a small table, of rows: the bounds need only the
+     * right to read the table, and the ranges are about equal where the rows are spread evenly over the blocks. The
+     * extents with their block numbers are only in {@code DBA_EXTENTS}, which a reading user does not see. The table
+     * is named as the dictionary stores it (unquoted names in upper case).
+     */
+    @Override
+    public ReadSplitGenerator readSplitGenerator() {
+        return new ReadSplitGenerator() {
+
+            @Override
+            public List<String> rangesQueries(TableReference table, int parts) {
+                int n = Math.max(1, parts);
+                String sample = "SELECT ROWIDTOCHAR(MIN(rid)) FROM (SELECT rid, NTILE(" + n + ") OVER (ORDER BY rid) grp "
+                        + "FROM (SELECT ROWID rid FROM " + qualified(table) + " SAMPLE %s)) GROUP BY grp HAVING grp > 1 ORDER BY grp";
+                // a block sample reads only what it takes, but it takes whole multiblock reads and misses a small
+                // table; a row sample reads every block and always takes rows
+                return List.of(String.format(sample, "BLOCK (2)"), String.format(sample, "(1)"));
+            }
+
+            @Override
+            public Optional<String> range(String reference, String lower, String upper) {
+                StringBuilder sb = new StringBuilder();
+                if (lower != null) {
+                    sb.append(reference).append(".ROWID >= CHARTOROWID(");
+                    quoteStringLiteral(sb, lower);
+                    sb.append(')');
+                }
+                if (upper != null) {
+                    sb.append(lower != null ? " AND " : "").append(reference).append(".ROWID < CHARTOROWID(");
+                    quoteStringLiteral(sb, upper);
+                    sb.append(')');
+                }
+                return Optional.of(sb.isEmpty() ? "1 = 1" : sb.toString());
+            }
+
+        };
+    }
+
+    /**
+     * The rows from the statistics, -1 for a table never analysed. The bytes: for a table of the user its segments,
+     * for another owner's table the rows times their average length from the statistics, -1 without them. Reads
+     * only {@code ALL_TABLES} and {@code USER_SEGMENTS}.
+     */
+    @Override
+    public TableStatisticsGenerator tableStatisticsGenerator() {
+        return new TableStatisticsGenerator() {
+
+            @Override
+            public Optional<String> estimateQuery(TableReference table) {
+                StringBuilder name = new StringBuilder();
+                quoteStringLiteral(name, table.name());
+                StringBuilder owner = new StringBuilder();
+                if (table.schema().isEmpty()) {
+                    owner.append("SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')");
+                } else {
+                    quoteStringLiteral(owner, table.schema().get().name());
+                }
+                String stats = " FROM ALL_TABLES WHERE owner = " + owner + " AND table_name = " + name;
+                return Optional.of("SELECT NVL((SELECT num_rows" + stats + "), -1), NVL(NVL((SELECT SUM(bytes) "
+                        + "FROM USER_SEGMENTS WHERE segment_name = " + name + " AND " + owner
+                        + " = SYS_CONTEXT('USERENV', 'SESSION_USER')), (SELECT num_rows * avg_row_len" + stats
+                        + ")), -1) FROM DUAL");
+            }
+        };
     }
 
     /**
