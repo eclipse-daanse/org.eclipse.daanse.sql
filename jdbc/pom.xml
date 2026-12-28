@@ -66,5 +66,6 @@
     <module>record</module>
     <module>impl</module>
     <module>importer</module>
+    <module>consistent</module>
   </modules>
 </project>
