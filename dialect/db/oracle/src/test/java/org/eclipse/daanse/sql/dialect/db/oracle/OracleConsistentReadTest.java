@@ -31,13 +31,13 @@ class OracleConsistentReadTest {
 
     private final OracleDialect dialect = new OracleDialect();
 
+    /** Measured: a row sample cuts even ranges, a block sample takes its blocks in clusters. */
     @Test
-    void rangesComeFromASampleOfBlocksThenOfRows() {
+    void rangesComeFromASampleOfRows() {
         List<String> ways = dialect.readSplitGenerator().rangesQueries(new TableReference("SALES"), 8);
 
-        assertThat(ways).hasSize(2);
-        assertThat(ways.get(0)).contains("FROM \"SALES\" SAMPLE BLOCK (2)", "NTILE(8)");
-        assertThat(ways.get(1)).contains("FROM \"SALES\" SAMPLE (1)");
+        assertThat(ways).singleElement().asString().contains("FROM \"SALES\" SAMPLE (1)", "NTILE(8)")
+                .doesNotContain("BLOCK");
     }
 
     @Test
