@@ -23,6 +23,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 import org.apache.arrow.vector.BaseFixedWidthVector;
 import org.apache.arrow.vector.BaseVariableWidthVector;
@@ -56,10 +57,13 @@ import org.eclipse.daanse.sql.jdbc.extract.common.Columns;
  */
 public final class ArrowColumns {
 
-    /** Copies one column of a batch into its vector. */
+    /** Allocates a column's vector for a batch and copies the column into it. */
     @FunctionalInterface
     public interface Setter {
-        /** Copies the first {@code rows} values of {@code column} of {@code batch} into {@code vector}. */
+        /**
+         * Allocates {@code vector} for {@code rows} values and copies the first {@code rows} values of {@code column}
+         * of {@code batch} into it, every row set, as a value or as null.
+         */
         void set(FieldVector vector, ColumnBatch batch, int column, int rows);
     }
 
@@ -76,7 +80,11 @@ public final class ArrowColumns {
         return schema;
     }
 
-    /** The Arrow form of {@code columns}. */
+    /**
+     * The Arrow form of {@code columns}. Each vector is allocated once per batch for its rows (a text or binary column
+     * for the bytes of its values) and filled without a capacity check per value; a decimal of at most 18 digits is
+     * written as its unscaled long.
+     */
     public static ArrowColumns of(Columns columns) {
         List<Field> fields = new ArrayList<>();
         List<Setter> setters = new ArrayList<>();
@@ -85,89 +93,94 @@ public final class ArrowColumns {
             switch (column.kind()) {
                 case LONG -> add(fields, setters, name, new ArrowType.Int(64, true), (v, b, c, r) -> {
                     BigIntVector x = (BigIntVector) v;
+                    x.allocateNew(r);
                     for (int i = 0; i < r; i++) {
                         if (b.isNull(c, i)) {
                             x.setNull(i);
                         } else {
-                            x.setSafe(i, b.getLong(c, i));
+                            x.set(i, b.getLong(c, i));
                         }
                     }
                 });
                 case INT -> add(fields, setters, name, new ArrowType.Int(32, true), (v, b, c, r) -> {
                     IntVector x = (IntVector) v;
+                    x.allocateNew(r);
                     for (int i = 0; i < r; i++) {
                         if (b.isNull(c, i)) {
                             x.setNull(i);
                         } else {
-                            x.setSafe(i, b.getInt(c, i));
+                            x.set(i, b.getInt(c, i));
                         }
                     }
                 });
                 case DOUBLE -> add(fields, setters, name, new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE),
                         (v, b, c, r) -> {
                             Float8Vector x = (Float8Vector) v;
+                            x.allocateNew(r);
                             for (int i = 0; i < r; i++) {
                                 if (b.isNull(c, i)) {
                                     x.setNull(i);
                                 } else {
-                                    x.setSafe(i, b.getDouble(c, i));
+                                    x.set(i, b.getDouble(c, i));
                                 }
                             }
                         });
                 case FLOAT -> add(fields, setters, name, new ArrowType.FloatingPoint(FloatingPointPrecision.SINGLE),
                         (v, b, c, r) -> {
                             Float4Vector x = (Float4Vector) v;
+                            x.allocateNew(r);
                             for (int i = 0; i < r; i++) {
                                 if (b.isNull(c, i)) {
                                     x.setNull(i);
                                 } else {
-                                    x.setSafe(i, b.getFloat(c, i));
+                                    x.set(i, b.getFloat(c, i));
                                 }
                             }
                         });
                 case BOOLEAN -> add(fields, setters, name, ArrowType.Bool.INSTANCE, (v, b, c, r) -> {
                     BitVector x = (BitVector) v;
+                    x.allocateNew(r);
                     for (int i = 0; i < r; i++) {
                         if (b.isNull(c, i)) {
                             x.setNull(i);
                         } else {
-                            x.setSafe(i, b.getBoolean(c, i) ? 1 : 0);
+                            x.set(i, b.getBoolean(c, i) ? 1 : 0);
                         }
                     }
                 });
                 case DECIMAL -> {
                     int precision = column.precision(), scale = column.scale();
-                    if (precision > 0) {
+                    if (precision > 0 && precision <= MAX_LONG_DIGITS) {
                         add(fields, setters, name, new ArrowType.Decimal(precision, scale, 128),
-                                objects((v, i, x) -> ((DecimalVector) v).setSafe(i,
-                                        ((BigDecimal) x).setScale(scale, RoundingMode.HALF_UP))));
+                                fixed((v, i, x) -> ((DecimalVector) v).set(i, unscaled((BigDecimal) x, scale))));
+                    } else if (precision > 0) {
+                        add(fields, setters, name, new ArrowType.Decimal(precision, scale, 128), fixed((v, i,
+                                x) -> ((DecimalVector) v).set(i, ((BigDecimal) x).setScale(scale, RoundingMode.HALF_UP))));
                     } else {
                         // a decimal without a declared precision keeps every digit as text
-                        add(fields, setters, name, ArrowType.Utf8.INSTANCE, objects((v, i, x) -> ((VarCharVector) v)
-                                .setSafe(i, ((BigDecimal) x).toPlainString().getBytes(StandardCharsets.UTF_8))));
+                        add(fields, setters, name, ArrowType.Utf8.INSTANCE,
+                                bytes(x -> ((BigDecimal) x).toPlainString().getBytes(StandardCharsets.UTF_8)));
                     }
                 }
                 case DATE -> add(fields, setters, name, new ArrowType.Date(DateUnit.DAY),
-                        objects((v, i, x) -> ((DateDayVector) v).setSafe(i, (int) ((LocalDate) x).toEpochDay())));
+                        fixed((v, i, x) -> ((DateDayVector) v).set(i, (int) ((LocalDate) x).toEpochDay())));
                 case TIME -> add(fields, setters, name, new ArrowType.Time(TimeUnit.MICROSECOND, 64),
-                        objects((v, i, x) -> ((TimeMicroVector) v).setSafe(i, ((LocalTime) x).toNanoOfDay() / 1000)));
+                        fixed((v, i, x) -> ((TimeMicroVector) v).set(i, ((LocalTime) x).toNanoOfDay() / 1000)));
                 case TIMESTAMP -> add(fields, setters, name, new ArrowType.Timestamp(TimeUnit.MICROSECOND, null),
-                        objects((v, i, x) -> ((TimeStampMicroVector) v).setSafe(i, micros((LocalDateTime) x))));
+                        fixed((v, i, x) -> ((TimeStampMicroVector) v).set(i, micros((LocalDateTime) x))));
                 case TIMESTAMP_TZ -> add(fields, setters, name, new ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC"),
-                        objects((v, i, x) -> ((TimeStampMicroTZVector) v).setSafe(i, micros(
+                        fixed((v, i, x) -> ((TimeStampMicroTZVector) v).set(i, micros(
                                 ((OffsetDateTime) x).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime()))));
-                case BINARY -> add(fields, setters, name, ArrowType.Binary.INSTANCE,
-                        objects((v, i, x) -> ((VarBinaryVector) v).setSafe(i, (byte[]) x)));
-                case TEXT -> add(fields, setters, name, ArrowType.Utf8.INSTANCE, objects(
-                        (v, i, x) -> ((VarCharVector) v).setSafe(i, ((String) x).getBytes(StandardCharsets.UTF_8))));
+                case BINARY -> add(fields, setters, name, ArrowType.Binary.INSTANCE, bytes(x -> (byte[]) x));
+                case TEXT -> add(fields, setters, name, ArrowType.Utf8.INSTANCE,
+                        bytes(x -> ((String) x).getBytes(StandardCharsets.UTF_8)));
             }
         }
         return new ArrowColumns(new Schema(fields), setters);
     }
 
-    /** Fills {@code root}, allocated for the schema, with the rows of {@code batch}. */
+    /** Fills {@code root}, made for the schema, with the rows of {@code batch}; each vector is allocated anew. */
     public void fill(VectorSchemaRoot root, ColumnBatch batch) {
-        root.allocateNew();
         List<FieldVector> vectors = root.getFieldVectors();
         int rows = batch.rows();
         for (int c = 0; c < vectors.size(); c++) {
@@ -176,27 +189,57 @@ public final class ArrowColumns {
         root.setRowCount(rows);
     }
 
+    /** The most digits a long holds whole. */
+    private static final int MAX_LONG_DIGITS = 18;
+
     @FunctionalInterface
     private interface ObjectSetter {
         void set(FieldVector vector, int row, Object value);
     }
 
-    /** A setter of a column held as objects. */
-    private static Setter objects(ObjectSetter setter) {
+    /** A setter of a fixed-width column held as objects. */
+    private static Setter fixed(ObjectSetter setter) {
         return (v, b, c, r) -> {
+            BaseFixedWidthVector x = (BaseFixedWidthVector) v;
+            x.allocateNew(r);
             for (int i = 0; i < r; i++) {
-                Object x = b.getObject(c, i);
-                if (x == null) {
-                    if (v instanceof BaseFixedWidthVector f) {
-                        f.setNull(i);
-                    } else {
-                        ((BaseVariableWidthVector) v).setNull(i);
-                    }
+                Object value = b.getObject(c, i);
+                if (value == null) {
+                    x.setNull(i);
                 } else {
-                    setter.set(v, i, x);
+                    setter.set(x, i, value);
                 }
             }
         };
+    }
+
+    /** A setter of a variable-width column: the values are encoded first, so the vector is allocated once. */
+    private static Setter bytes(Function<Object, byte[]> encode) {
+        return (v, b, c, r) -> {
+            BaseVariableWidthVector x = (BaseVariableWidthVector) v;
+            byte[][] values = new byte[r][];
+            long total = 0;
+            for (int i = 0; i < r; i++) {
+                Object value = b.getObject(c, i);
+                if (value != null) {
+                    values[i] = encode.apply(value);
+                    total += values[i].length;
+                }
+            }
+            x.allocateNew(Math.max(1, total), Math.max(1, r));
+            for (int i = 0; i < r; i++) {
+                if (values[i] == null) {
+                    x.setNull(i);
+                } else {
+                    x.set(i, values[i]);
+                }
+            }
+        };
+    }
+
+    /** The unscaled value of {@code value} at {@code scale}, for a precision of at most 18 digits. */
+    private static long unscaled(BigDecimal value, int scale) {
+        return value.setScale(scale, RoundingMode.HALF_UP).movePointRight(scale).longValueExact();
     }
 
     private static void add(List<Field> fields, List<Setter> setters, String name, ArrowType type, Setter setter) {
