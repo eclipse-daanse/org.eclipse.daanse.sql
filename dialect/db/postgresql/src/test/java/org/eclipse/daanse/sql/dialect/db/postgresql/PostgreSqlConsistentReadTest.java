@@ -15,6 +15,13 @@ package org.eclipse.daanse.sql.dialect.db.postgresql;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSetMetaData;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -60,5 +67,56 @@ class PostgreSqlConsistentReadTest {
         assertThat(moment.momentQuery()).hasValue("SELECT pg_export_snapshot()");
         assertThat(moment.join("00000003-1")).containsExactly(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", "SET TRANSACTION SNAPSHOT '00000003-1'");
+    }
+
+    /** A statement of a driver with a prepare threshold, as the PostgreSQL driver's. */
+    public interface ThresholdStatement extends Statement {
+        void setPrepareThreshold(int threshold);
+    }
+
+    private static <T> T proxy(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, handler));
+    }
+
+    /** A statement whose connection describes every query with columns of {@code types}. */
+    private static Statement statement(Class<? extends Statement> type, List<Object> calls,
+            String... types) {
+        ResultSetMetaData md = proxy(ResultSetMetaData.class, (p, m, a) -> switch (m.getName()) {
+        case "getColumnCount" -> types.length;
+        case "getColumnTypeName" -> types[(Integer) a[0] - 1];
+        default -> null;
+        });
+        PreparedStatement described = proxy(PreparedStatement.class,
+                (p, m, a) -> m.getName().equals("getMetaData") ? md : null);
+        Connection connection = proxy(Connection.class,
+                (p, m, a) -> m.getName().equals("prepareStatement") ? described : null);
+        return proxy(type, (p, m, a) -> switch (m.getName()) {
+        case "setPrepareThreshold" -> {
+            calls.add(a[0]);
+            yield null;
+        }
+        case "getConnection" -> connection;
+        case "isWrapperFor" -> false;
+        case "unwrap" -> p;
+        default -> null;
+        });
+    }
+
+    /**
+     * A read asks the driver for binary results where every column keeps its value in them; a time with its zone or
+     * an array keeps the text format, and a driver without the setting is left as it is.
+     */
+    @Test
+    void aReadAsksForBinaryResultsWhereEveryColumnKeepsItsValue() throws Exception {
+        var split = new PostgreSqlDialect().readSplitGenerator();
+        List<Object> calls = new ArrayList<>();
+
+        split.prepareRead(statement(ThresholdStatement.class, calls, "int8", "numeric", "date", "text"), "SELECT 1");
+        assertThat(calls).as("safe columns").containsExactly(-1);
+
+        split.prepareRead(statement(ThresholdStatement.class, calls, "int8", "timetz"), "SELECT 1");
+        split.prepareRead(statement(ThresholdStatement.class, calls, "_int4"), "SELECT 1");
+        split.prepareRead(statement(Statement.class, calls, "int8"), "SELECT 1");
+        assertThat(calls).as("a time with its zone, an array, another driver").containsExactly(-1);
     }
 }

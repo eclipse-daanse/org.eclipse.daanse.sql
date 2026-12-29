@@ -158,7 +158,8 @@ public final class ParallelExtract {
         List<Read<Long>> reads = new ArrayList<>();
         for (int i : order) {
             Part part = parts.get(i);
-            reads.add(new Read<>(part.source() + "#" + part.index(), c -> readPart(read, c, part, options, sinks)));
+            reads.add(new Read<>(part.source() + "#" + part.index(),
+                    c -> readPart(read, c, dialect.readSplitGenerator(), part, options, sinks)));
         }
         List<Outcome<Long>> ran = read.run(reads);
         List<Outcome<Long>> outcomes = new ArrayList<>(Collections.nCopies(parts.size(), null));
@@ -254,10 +255,14 @@ public final class ParallelExtract {
         return (end < 0 ? message : message.substring(0, end)).strip();
     }
 
-    /** Reads one part into its sink; a failure of the read or of the sink aborts the sink and is thrown. */
-    private static long readPart(ConsistentRead read, Connection c, Part part, Options options, Sinks sinks)
-            throws Exception {
+    /**
+     * Reads one part into its sink, on a statement the dialect prepared for a large read; a failure of the read or of
+     * the sink aborts the sink and is thrown.
+     */
+    private static long readPart(ConsistentRead read, Connection c, ReadSplitGenerator splits, Part part,
+            Options options, Sinks sinks) throws Exception {
         try (Statement s = read.statement(c)) {
+            splits.prepareRead(s, part.sql());
             s.setFetchSize(options.fetchSize());
             try (ResultSet rs = s.executeQuery(part.sql())) {
                 Columns columns = Columns.of(rs.getMetaData());
