@@ -48,8 +48,8 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * Oracle: every connection reads as of one system change number, a table is cut into ROWID ranges, and what a
- * writer changes after the moment stays unseen. The ranges come from a block sample for a reader without rights on
- * the catalog and from the extents for one with them.
+ * writer changes after the moment stays unseen. The ranges come from a row sample, which needs no right on the
+ * catalog.
  */
 @EnabledIfSystemProperty(named = "integration.docker", matches = "true")
 class ParallelExtractOracleTest {
