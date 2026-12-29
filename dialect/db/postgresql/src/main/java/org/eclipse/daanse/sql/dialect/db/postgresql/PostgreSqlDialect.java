@@ -28,8 +28,10 @@ import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
 
 import java.sql.JDBCType;
+import java.sql.PreparedStatement;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Types;
 import java.util.List;
 import java.util.Locale;
@@ -266,6 +268,14 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
     }
 
     /**
+     * The column types a read in the binary result format gives the same value as in the text format, proved for each
+     * by the type table of the extract.
+     */
+    private static final Set<String> BINARY_SAFE = Set.of("int2", "int4", "int8", "numeric",
+            "float4", "float8", "bool", "date", "time", "timestamp", "timestamptz", "text", "varchar", "bpchar",
+            "name", "bytea", "uuid", "json", "jsonb", "interval", "bit", "varbit", "money");
+
+    /**
      * Page ranges by {@code ctid}, for plain and materialized tables only: a view or a foreign table has no pages,
      * and the parent of a partitioned table holds none itself. From 14 a range of {@code ctid} is read as a TID range
      * scan, which touches only its pages; before 14 every range would scan the whole table, so none is offered. The
@@ -287,6 +297,38 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
                         + "))::bigint AS step FROM (SELECT pg_relation_size(c.oid) / current_setting('block_size')::bigint AS pages"
                         + " FROM pg_class c WHERE c.oid = to_regclass(" + regclass(table) + ") AND c.relkind IN ('r', 'm')) s) t,"
                         + " generate_series(t.step, t.pages - 1, t.step) AS b ORDER BY b");
+            }
+
+            /**
+             * Asks the driver for the binary result format where every column of the read is of a type that keeps its
+             * value in it: numbers, dates and times then arrive as values the client does not parse from text. The
+             * statement is described first; a column of another type (a time with its zone loses its offset, an
+             * array its text form) keeps the text format for the whole read. The PostgreSQL driver asks for binary
+             * results where a statement's prepare threshold is negative; the setting is called by its name, so the
+             * dialect needs no compile dependency on the driver, a statement of a pool is unwrapped first, and
+             * another driver reads as before.
+             */
+            @Override
+            public void prepareRead(Statement statement, String sql) throws SQLException {
+                try (PreparedStatement described = statement.getConnection().prepareStatement(sql)) {
+                    ResultSetMetaData md = described.getMetaData();
+                    if (md == null) {
+                        return;
+                    }
+                    for (int i = 1; i <= md.getColumnCount(); i++) {
+                        if (!BINARY_SAFE.contains(md.getColumnTypeName(i).toLowerCase(Locale.ROOT))) {
+                            return;
+                        }
+                    }
+                }
+                try {
+                    Object target = statement.isWrapperFor(Statement.class)
+                            ? statement.unwrap(Statement.class)
+                            : statement;
+                    target.getClass().getMethod("setPrepareThreshold", int.class).invoke(target, -1);
+                } catch (ReflectiveOperationException | SQLException | RuntimeException e) {
+                    // not the PostgreSQL driver, or one without the setting: the read goes on in the text format
+                }
             }
 
             @Override

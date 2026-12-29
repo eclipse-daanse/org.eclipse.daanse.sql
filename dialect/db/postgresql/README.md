@@ -28,6 +28,10 @@ factory `PostgreSqlDialectFactory` supports a product name that contains `postgr
   table, so none is offered and the table is read by a key or whole.
 - **Sizes.** `reltuples` and `pg_relation_size` of `pg_class`; `reltuples` is -1 for a table never analysed, the size
   is exact.
+- **Binary results.** `prepareRead` describes each part's statement and, where every column is of a type that
+  keeps its value in the binary format (numbers, dates, times, text, `bytea`, `uuid`, `json`, ...), asks the driver
+  for binary results, so the client parses no numbers or dates from text. A time with its zone or an array keeps
+  the text format for the whole read. The driver setting is called by name: no compile dependency on the driver.
 
 ## Rights
 

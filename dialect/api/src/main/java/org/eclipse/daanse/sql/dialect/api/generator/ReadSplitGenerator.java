@@ -13,6 +13,8 @@
  */
 package org.eclipse.daanse.sql.dialect.api.generator;
 
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Optional;
 
@@ -46,5 +48,13 @@ public interface ReadSplitGenerator {
      */
     default Optional<String> range(String reference, String lower, String upper) {
         return Optional.empty();
+    }
+
+    /**
+     * Prepares a statement that will run {@code sql} to read a part: a driver setting that makes a large read
+     * cheaper, such as asking for the binary result format where it gives every column the same value. Nothing by
+     * default; a driver that lacks the setting reads as before.
+     */
+    default void prepareRead(Statement statement, String sql) throws SQLException {
     }
 }

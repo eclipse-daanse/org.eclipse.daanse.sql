@@ -49,7 +49,7 @@ class TypeTablePostgreSqlTest {
             try (Connection c = ds.getConnection()) {
                 dialect = new PostgreSqlDialect(DialectInitData.fromConnection(c));
             }
-            List<String> differences = TypeTable.check(ds, dialect, "types", "types", List.of(
+            List<TypeTable.Case> cases = List.of(
                     of("c_smallint", "smallint", "7", "INTEGER", "7"),
                     of("c_integer", "integer", "-42", "INTEGER", "-42"),
                     of("c_bigint", "bigint", "9007199254740993", "BIGINT", "9007199254740993"),
@@ -75,9 +75,18 @@ class TypeTablePostgreSqlTest {
                     of("c_array", "integer[]", "ARRAY[1, 2, 3]", "VARCHAR", "{1,2,3}"),
                     of("c_interval", "interval", "INTERVAL '1 day 2 hours'", "VARCHAR", "1 day 02:00:00"),
                     of("c_bit", "bit(4)", "B'1010'", "VARCHAR", "1010"),
-                    of("c_money", "money", "12.34", "DOUBLE", "12.34")), dir, Duration.ZERO);
+                    of("c_money", "money", "12.34", "DOUBLE", "12.34"));
+            List<String> differences = TypeTable.check(ds, dialect, "types", "types", cases, dir, Duration.ZERO);
 
-            assertThat(differences).as("columns that changed on the way").isEmpty();
+            assertThat(differences).as("columns that changed on the way, read in the text format").isEmpty();
+
+            // without the time with its zone and the array, the read asks for the binary result format
+            List<TypeTable.Case> binary = cases.stream()
+                    .filter(k -> !k.column().equals("c_timetz") && !k.column().equals("c_array")).toList();
+            List<String> binaryDifferences = TypeTable.check(ds, dialect, "types_binary", "types_binary", binary,
+                    dir.resolve("binary"), Duration.ZERO);
+
+            assertThat(binaryDifferences).as("columns that changed on the way, read in the binary format").isEmpty();
         }
     }
 }
