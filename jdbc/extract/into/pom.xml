@@ -27,5 +27,6 @@
     <module>common</module>
     <module>arrow</module>
     <module>parquet</module>
+    <module>csv</module>
   </modules>
 </project>
