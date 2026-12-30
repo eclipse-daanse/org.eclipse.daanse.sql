@@ -60,4 +60,13 @@ public interface ReadSplitGenerator {
      */
     default void prepareRead(Statement statement, String sql) throws SQLException {
     }
+
+    /**
+     * Whether the driver's {@code getLong} throws where a whole number does not fit a {@code long}, rather than
+     * wrapping it: then a whole number of 19 digits may be read as a {@code long}, and as a decimal where it throws.
+     * False by default.
+     */
+    default boolean longOverflowThrows() {
+        return false;
+    }
 }

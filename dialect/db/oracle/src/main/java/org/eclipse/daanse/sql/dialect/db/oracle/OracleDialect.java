@@ -249,6 +249,12 @@ public class OracleDialect extends AbstractJdbcDialect {
                         + " SAMPLE (" + samplePercent(n, rows) + "))) GROUP BY grp HAVING grp > 1 ORDER BY grp");
             }
 
+            /** The thin driver throws ORA-17026 where a number does not fit a long. */
+            @Override
+            public boolean longOverflowThrows() {
+                return true;
+            }
+
             @Override
             public Optional<String> range(String reference, String lower, String upper) {
                 StringBuilder sb = new StringBuilder();

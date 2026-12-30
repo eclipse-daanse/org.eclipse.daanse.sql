@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,6 +34,10 @@ class ColumnReaderTest {
                 case "getLong" -> {
                     asked.add("getLong");
                     lastNull[0] = value == null;
+                    if (value != null && value.toBigInteger().bitLength() > 63) {
+                        // as the Oracle and PostgreSQL drivers do where a number does not fit a long
+                        throw new SQLException("Numeric overflow");
+                    }
                     yield value == null ? 0L : value.longValueExact();
                 }
                 case "getBigDecimal" -> {
@@ -46,9 +51,14 @@ class ColumnReaderTest {
     }
 
     private static Object read(Column column, BigDecimal value, List<String> asked) throws Exception {
+        return read(column, value, asked, false);
+    }
+
+    private static Object read(Column column, BigDecimal value, List<String> asked, boolean longOverflowThrows)
+            throws Exception {
         Columns columns = new Columns(List.of(column));
         ColumnBatch batch = new ColumnBatch(columns, 1);
-        ColumnReader.of(columns)[0].read(resultSet(value, asked), 1, batch, 0, 0);
+        ColumnReader.of(columns, longOverflowThrows)[0].read(resultSet(value, asked), 1, batch, 0, 0);
         return batch.getObject(0, 0);
     }
 
@@ -77,5 +87,27 @@ class ColumnReaderTest {
         assertThat(read(new Column("n", ColumnKind.DECIMAL, 0, 0), new BigDecimal("3"), asked))
                 .isEqualTo(new BigDecimal("3"));
         assertThat(asked).containsOnly("getBigDecimal");
+    }
+
+    /**
+     * Where the driver throws on an overflow, a whole number of 19 digits is read as a long, and exactly where it does
+     * not fit one; elsewhere it is read exactly, as a driver that wraps would give a wrong long.
+     */
+    @Test
+    void nineteenDigitsAreReadAsALongOnlyWhereTheDriverThrowsOnAnOverflow() throws Exception {
+        Column id = new Column("id", ColumnKind.DECIMAL, 19, 0);
+        List<String> asked = new ArrayList<>();
+
+        assertThat(read(id, new BigDecimal("4711"), asked, true)).isEqualTo(new BigDecimal("4711"));
+        assertThat(asked).containsExactly("getLong");
+
+        asked.clear();
+        assertThat(read(id, new BigDecimal("9999999999999999999"), asked, true))
+                .isEqualTo(new BigDecimal("9999999999999999999"));
+        assertThat(asked).containsExactly("getLong", "getBigDecimal");
+
+        asked.clear();
+        assertThat(read(id, new BigDecimal("4711"), asked, false)).isEqualTo(new BigDecimal("4711"));
+        assertThat(asked).containsExactly("getBigDecimal");
     }
 }

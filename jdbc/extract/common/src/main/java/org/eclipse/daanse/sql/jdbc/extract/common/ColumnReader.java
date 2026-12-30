@@ -37,22 +37,28 @@ final class ColumnReader {
 
     private final ColumnKind kind;
     private final boolean wholeLong;
+    private final boolean wholeLongOrDecimal;
     private boolean typed = true;
 
     /**
      * A decimal column without a fraction and with at most {@value #LONG_DIGITS} digits is read as a {@code long}: a
      * driver decodes it far cheaper than into a {@link java.math.BigDecimal} of its own.
      */
-    ColumnReader(Column column) {
+    ColumnReader(Column column, boolean longOverflowThrows) {
         this.kind = column.kind();
-        this.wholeLong = column.kind() == ColumnKind.DECIMAL && column.scale() == 0 && column.precision() >= 1
-                && column.precision() <= LONG_DIGITS;
+        boolean whole = column.kind() == ColumnKind.DECIMAL && column.scale() == 0;
+        this.wholeLong = whole && column.precision() >= 1 && column.precision() <= LONG_DIGITS;
+        this.wholeLongOrDecimal = whole && longOverflowThrows && column.precision() == LONG_DIGITS + 1;
     }
 
-    static ColumnReader[] of(Columns columns) {
+    /**
+     * The readers of {@code columns}; where {@code longOverflowThrows}, a whole number of 19 digits is read as a long
+     * and, where it does not fit one, as a decimal.
+     */
+    static ColumnReader[] of(Columns columns, boolean longOverflowThrows) {
         ColumnReader[] readers = new ColumnReader[columns.size()];
         for (int c = 0; c < readers.length; c++) {
-            readers[c] = new ColumnReader(columns.get(c));
+            readers[c] = new ColumnReader(columns.get(c), longOverflowThrows);
         }
         return readers;
     }
@@ -104,6 +110,8 @@ final class ColumnReader {
                 if (wholeLong) {
                     long v = rs.getLong(index);
                     batch.setObject(column, row, rs.wasNull() ? null : BigDecimal.valueOf(v));
+                } else if (wholeLongOrDecimal) {
+                    batch.setObject(column, row, longOrDecimal(rs, index));
                 } else {
                     batch.setObject(column, row, rs.getBigDecimal(index));
                 }
@@ -115,6 +123,17 @@ final class ColumnReader {
             case BINARY -> batch.setObject(column, row, rs.getBytes(index));
             case TEXT -> batch.setObject(column, row, rs.getString(index));
         }
+    }
+
+    /** A whole number as a long where it fits one, else exactly; the driver throws where it does not fit. */
+    private static BigDecimal longOrDecimal(ResultSet rs, int index) throws SQLException {
+        long v;
+        try {
+            v = rs.getLong(index);
+        } catch (SQLException tooLarge) {
+            return rs.getBigDecimal(index);
+        }
+        return rs.wasNull() ? null : BigDecimal.valueOf(v);
     }
 
     private LocalDate date(ResultSet rs, int index) throws SQLException {
