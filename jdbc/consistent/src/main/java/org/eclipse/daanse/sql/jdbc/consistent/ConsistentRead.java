@@ -24,14 +24,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 import javax.sql.DataSource;
 
@@ -323,14 +326,23 @@ public final class ConsistentRead implements AutoCloseable {
      * give up their connections and throws.
      */
     public <R> List<Outcome<R>> run(List<Read<R>> reads) throws InterruptedException {
+        Reads<R> work = new Reads<>();
+        for (Read<R> r : reads) {
+            work.add(r);
+        }
+        return run(work);
+    }
+
+    /**
+     * Runs {@code work} and every read added to it while it runs, each on one of the connections, and gives the
+     * outcomes in the order the reads were added. A connection without a read waits while reads still run that may
+     * add more, so that a read which finds what to read next keeps the others busy. A read that fails does not stop
+     * the others. An interrupt cancels the running statements, waits for the reads to give up their connections and
+     * throws.
+     */
+    public <R> List<Outcome<R>> run(Reads<R> work) throws InterruptedException {
         if (closed.get()) {
             throw new IllegalStateException("the read is closed");
-        }
-        int n = reads.size();
-        AtomicReferenceArray<Outcome<R>> outcomes = new AtomicReferenceArray<>(n);
-        ConcurrentLinkedQueue<Integer> waiting = new ConcurrentLinkedQueue<>();
-        for (int i = 0; i < n; i++) {
-            waiting.add(i);
         }
         ExecutorService workers = Executors.newFixedThreadPool(connections.size(), virtualThreads
                 ? Thread.ofVirtual().name("consistent-read-", 0).factory()
@@ -344,7 +356,7 @@ public final class ConsistentRead implements AutoCloseable {
             List<Future<?>> started = new ArrayList<>();
             for (int w = 0; w < connections.size(); w++) {
                 final int worker = w;
-                started.add(workers.submit(() -> work(worker, reads, waiting, outcomes)));
+                started.add(workers.submit(() -> work(worker, work)));
             }
             for (Future<?> f : started) {
                 try {
@@ -361,50 +373,149 @@ public final class ConsistentRead implements AutoCloseable {
             awaitEnd(workers);
             current = null;
         }
-        List<Outcome<R>> result = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            Outcome<R> o = outcomes.get(i);
-            result.add(o != null ? o
-                    : new Outcome<>(reads.get(i).name(),
-                            null, new SQLException("no connection was left to read it on the moment"), Duration.ZERO));
-        }
-        return result;
+        return work.outcomes();
     }
 
-    private <R> void work(int worker, List<Read<R>> reads, ConcurrentLinkedQueue<Integer> waiting,
-            AtomicReferenceArray<Outcome<R>> outcomes) {
+    /**
+     * Reads for {@link ConsistentRead#run(Reads)}; a read may add further reads while it runs, and a step after a read
+     * sees its outcome and may add reads too. A free connection takes the read of the lowest rank waiting, of equal
+     * rank the one added first.
+     */
+    public static final class Reads<R> {
+
+        private final List<Read<R>> reads = new ArrayList<>();
+        private final List<Consumer<Outcome<R>>> afters = new ArrayList<>();
+        private final List<Outcome<R>> outcomes = new ArrayList<>();
+        /** Rank and place of each waiting read in one number, lowest first. */
+        private final PriorityBlockingQueue<Long> waiting = new PriorityBlockingQueue<>();
+        /** Reads added and not yet done with their step after; a connection waits for more while it is above 0. */
+        private final AtomicInteger pending = new AtomicInteger();
+
+        /** Adds {@code read} of rank 0; gives its place in the outcomes. */
+        public int add(Read<R> read) {
+            return add(read, 0, null);
+        }
+
+        /**
+         * Adds {@code read} of rank {@code rank} (0 or more, lower first) and the step that runs after it on the same
+         * thread, given its outcome, after a failed read is rolled back on its connection; gives its place in the
+         * outcomes.
+         */
+        public int add(Read<R> read, int rank, Consumer<Outcome<R>> after) {
+            Objects.requireNonNull(read, "read");
+            if (rank < 0) {
+                throw new IllegalArgumentException("rank must not be negative");
+            }
+            int index;
+            synchronized (this) {
+                index = reads.size();
+                reads.add(read);
+                afters.add(after);
+                outcomes.add(null);
+            }
+            pending.incrementAndGet();
+            waiting.add(((long) rank << 32) | index);
+            return index;
+        }
+
+        /** The next read to run, or -1 when none is left and none can be added any more. */
+        int next() throws InterruptedException {
+            while (true) {
+                Long key = waiting.poll();
+                if (key != null) {
+                    return (int) (key & 0xFFFF_FFFFL);
+                }
+                if (pending.get() == 0) {
+                    return -1;
+                }
+                LockSupport.parkNanos(500_000);
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
+            }
+        }
+
+        synchronized Read<R> read(int index) {
+            return reads.get(index);
+        }
+
+        void done(int index, Outcome<R> outcome) {
+            Consumer<Outcome<R>> after;
+            synchronized (this) {
+                outcomes.set(index, outcome);
+                after = afters.get(index);
+            }
+            try {
+                if (after != null) {
+                    after.accept(outcome);
+                }
+            } catch (RuntimeException | Error e) {
+                // the step after the read failed: its outcome says so, and the run goes on
+                synchronized (this) {
+                    outcomes.set(index, new Outcome<>(outcome.name(), null, e, outcome.time()));
+                }
+            } finally {
+                pending.decrementAndGet();
+            }
+        }
+
+        /** The outcomes in the order the reads were added; a read no connection was left for has failed. */
+        synchronized List<Outcome<R>> outcomes() {
+            List<Outcome<R>> result = new ArrayList<>(outcomes.size());
+            for (int i = 0; i < outcomes.size(); i++) {
+                Outcome<R> o = outcomes.get(i);
+                result.add(o != null ? o
+                        : new Outcome<>(reads.get(i).name(), null,
+                                new SQLException("no connection was left to read it on the moment"), Duration.ZERO));
+            }
+            return result;
+        }
+    }
+
+    private <R> void work(int worker, Reads<R> work) {
         Connection connection = connections.get(worker);
         boolean guarded = savepoints && !rejoinable(worker);
-        Integer next;
-        while (!closed.get() && !Thread.currentThread().isInterrupted() && (next = waiting.poll()) != null) {
-            Read<R> read = reads.get(next);
-            long start = System.nanoTime();
-            Savepoint savepoint = null;
-            try {
-                if (guarded) {
-                    savepoint = connection.setSavepoint();
+        int next;
+        try {
+            while (!closed.get() && !Thread.currentThread().isInterrupted() && (next = work.next()) >= 0) {
+                Read<R> read = work.read(next);
+                long start = System.nanoTime();
+                Savepoint savepoint = null;
+                try {
+                    if (guarded) {
+                        savepoint = connection.setSavepoint();
+                    }
+                    R value = read.reader().read(connection);
+                    if (savepoint != null) {
+                        release(connection, savepoint);
+                    }
+                    work.done(next, new Outcome<>(read.name(), value, null, Duration.ofNanos(System.nanoTime() - start)));
+                } catch (Exception | AssertionError e) {
+                    Outcome<R> failed = new Outcome<>(read.name(), null, e, Duration.ofNanos(System.nanoTime() - start));
+                    if (savepoint != null && backTo(connection, savepoint, e)) {
+                        // only the read failed: the transaction, and with it the moment, goes on
+                        work.done(next, failed);
+                        continue;
+                    }
+                    if (!(e instanceof SQLException) && isOpen(connection)) {
+                        // the database did not fail: the transaction still sees the moment
+                        work.done(next, failed);
+                        continue;
+                    }
+                    Connection again = rejoin(worker, connection, e);
+                    work.done(next, failed);
+                    if (again == null) {
+                        return;
+                    }
+                    connection = again;
+                } catch (Error e) {
+                    // the read is done for the others to see before the worker ends, so that none waits for it
+                    work.done(next, new Outcome<>(read.name(), null, e, Duration.ofNanos(System.nanoTime() - start)));
+                    throw e;
                 }
-                R value = read.reader().read(connection);
-                if (savepoint != null) {
-                    release(connection, savepoint);
-                }
-                outcomes.set(next, new Outcome<>(read.name(), value, null, Duration.ofNanos(System.nanoTime() - start)));
-            } catch (Exception | AssertionError e) {
-                outcomes.set(next, new Outcome<>(read.name(), null, e, Duration.ofNanos(System.nanoTime() - start)));
-                if (savepoint != null && backTo(connection, savepoint, e)) {
-                    // only the read failed: the transaction, and with it the moment, goes on
-                    continue;
-                }
-                if (!(e instanceof SQLException) && isOpen(connection)) {
-                    // the database did not fail: the transaction still sees the moment
-                    continue;
-                }
-                Connection again = rejoin(worker, connection, e);
-                if (again == null) {
-                    return;
-                }
-                connection = again;
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
