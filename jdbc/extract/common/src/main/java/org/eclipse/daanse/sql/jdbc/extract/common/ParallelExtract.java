@@ -262,8 +262,8 @@ public final class ParallelExtract {
     private static long readPart(ConsistentRead read, Connection c, ReadSplitGenerator splits, Part part,
             Options options, Sinks sinks) throws Exception {
         try (Statement s = read.statement(c)) {
-            splits.prepareRead(s, part.sql());
             s.setFetchSize(options.fetchSize());
+            splits.prepareRead(s, part.sql());
             try (ResultSet rs = s.executeQuery(part.sql())) {
                 Columns columns = Columns.of(rs.getMetaData());
                 ColumnReader[] readers = ColumnReader.of(columns);

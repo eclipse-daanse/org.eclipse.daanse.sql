@@ -52,8 +52,9 @@ public interface ReadSplitGenerator {
 
     /**
      * Prepares a statement that will run {@code sql} to read a part: a driver setting that makes a large read
-     * cheaper, such as asking for the binary result format where it gives every column the same value. Nothing by
-     * default; a driver that lacks the setting reads as before.
+     * cheaper, such as asking for the binary result format where it gives every column the same value, or streaming
+     * where the driver would hold the whole result. It runs after the reader's own settings, such as the fetch size,
+     * and may change them. Nothing by default; a driver that lacks the setting reads as before.
      */
     default void prepareRead(Statement statement, String sql) throws SQLException {
     }
