@@ -76,7 +76,7 @@ public final class ExtractPlanner {
     }
 
     /** How many parts one source is cut into. */
-    public record Assignment(String name, int parts) {
+    public record Assignment(String name, int parts, long rows) {
     }
 
     /** The parts of each source, in the order of the sources, for {@code connections} connections. */
@@ -87,7 +87,8 @@ public final class ExtractPlanner {
             List<Source> out = new ArrayList<>(sources.size());
             for (int i = 0; i < sources.size(); i++) {
                 Source source = sources.get(i);
-                out.add(source instanceof TableRead t ? t.parts(assignments.get(i).parts()) : source);
+                out.add(source instanceof TableRead t ? t.parts(assignments.get(i).parts()).rows(assignments.get(i).rows())
+                        : source);
             }
             return out;
         }
@@ -115,7 +116,7 @@ public final class ExtractPlanner {
                 long bySize = Math.max(1, bytes[i] / budget.minPartBytes());
                 parts = (int) Math.max(1, Math.min(share, bySize));
             }
-            out.add(new Assignment(e.name(), parts));
+            out.add(new Assignment(e.name(), parts, e.rows()));
         }
         return new Plan(budget.connections(), out);
     }

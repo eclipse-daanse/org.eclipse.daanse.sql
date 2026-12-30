@@ -34,17 +34,32 @@ class OracleConsistentReadTest {
     /** Measured: a row sample cuts even ranges, a block sample takes its blocks in clusters. */
     @Test
     void rangesComeFromASampleOfRows() {
-        List<String> ways = dialect.readSplitGenerator().rangesQueries(new TableReference("SALES"), 8);
+        List<String> ways = dialect.readSplitGenerator().rangesQueries(new TableReference("SALES"), 8, 0);
 
         assertThat(ways).singleElement().asString().contains("FROM \"SALES\" SAMPLE (1)", "NTILE(8)")
                 .doesNotContain("BLOCK");
+    }
+
+    /**
+     * The sample is as large as the parts need, about a thousand rows a part, as sorting it is the dear step; a table
+     * of unknown size keeps one percent, and the share stays between a thousandth of a percent and ten percent.
+     */
+    @Test
+    void theSampleIsAsLargeAsThePartsNeed() {
+        var split = dialect.readSplitGenerator();
+
+        assertThat(split.rangesQueries(new TableReference("SALES"), 128, 80_000_000).get(0)).contains("SAMPLE (0.16)");
+        assertThat(OracleDialect.samplePercent(8, 0)).isEqualTo("1");
+        assertThat(OracleDialect.samplePercent(8, 10_000)).isEqualTo("10");
+        assertThat(OracleDialect.samplePercent(1, 1_000_000_000_000L)).isEqualTo("0.001");
+        assertThat(OracleDialect.samplePercent(32, 3_000_000)).isEqualTo("1.067");
     }
 
     @Test
     void aTableOfAnotherSchemaIsLookedUpUnderItsOwner() {
         TableReference table = new TableReference(Optional.of(new SchemaReference("SHOP")), "Sales");
 
-        assertThat(dialect.readSplitGenerator().rangesQueries(table, 4).get(0))
+        assertThat(dialect.readSplitGenerator().rangesQueries(table, 4, 0).get(0))
                 .contains("FROM \"SHOP\".\"Sales\" SAMPLE");
         assertThat(dialect.tableStatisticsGenerator().estimateQuery(table)).hasValueSatisfying(q -> assertThat(q)
                 .contains("FROM ALL_TABLES WHERE owner = 'SHOP' AND table_name = 'Sales'", "num_rows * avg_row_len",
@@ -86,7 +101,7 @@ class OracleConsistentReadTest {
         List<String> sent = new ArrayList<>(moment.begin());
         sent.add(moment.momentQuery().orElseThrow());
         sent.add(moment.tableAt("\"SALES\"", "1"));
-        sent.addAll(dialect.readSplitGenerator().rangesQueries(table, 4));
+        sent.addAll(dialect.readSplitGenerator().rangesQueries(table, 4, 0));
         sent.add(dialect.tableStatisticsGenerator().estimateQuery(table).orElseThrow());
 
         assertThat(sent).allSatisfy(sql -> assertThat(sql.toUpperCase(Locale.ROOT)).as(sql)

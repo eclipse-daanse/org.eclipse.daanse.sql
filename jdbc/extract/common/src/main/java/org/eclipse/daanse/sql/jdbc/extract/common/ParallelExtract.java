@@ -338,7 +338,7 @@ public final class ParallelExtract {
             if (wanted < 2) {
                 continue;
             }
-            List<String> ranges = splits.rangesQueries(t.table(), wanted);
+            List<String> ranges = splits.rangesQueries(t.table(), wanted, t.rows());
             String keyBounds = t.keyColumn() == null ? null
                     : "SELECT MIN(" + key(dialect, t) + "), MAX(" + key(dialect, t) + ") FROM " + from(read, dialect, t)
                             + where(t.filter(), null);

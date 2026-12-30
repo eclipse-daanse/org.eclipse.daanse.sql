@@ -288,7 +288,7 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
         return new ReadSplitGenerator() {
 
             @Override
-            public List<String> rangesQueries(TableReference table, int parts) {
+            public List<String> rangesQueries(TableReference table, int parts, long rows) {
                 if (!tidRange) {
                     return List.of();
                 }

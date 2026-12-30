@@ -31,9 +31,10 @@ import org.eclipse.daanse.sql.model.schema.TableReference;
  *                  it must not read the table a second time (a subquery over the same table could see another part)
  * @param keyColumn a whole-number column to cut by where the database has no storage ranges, or {@code null}
  * @param parts     the parts to cut it into, or 0 for the parts of the extract's options
+ * @param rows      the rows the table holds by its statistics, 0 or less when unknown
  */
 public record TableRead(String name, TableReference table, List<String> columns, String filter, String keyColumn,
-        int parts) implements Source {
+        int parts, long rows) implements Source {
 
     /** Checks the components. */
     public TableRead {
@@ -47,31 +48,36 @@ public record TableRead(String name, TableReference table, List<String> columns,
 
     /** All columns and rows of {@code table}, under its name. */
     public static TableRead of(TableReference table) {
-        return new TableRead(table.name(), table, List.of(), null, null, 0);
+        return new TableRead(table.name(), table, List.of(), null, null, 0, 0);
     }
 
     /** The same read under another name. */
     public TableRead named(String name) {
-        return new TableRead(name, table, columns, filter, keyColumn, parts);
+        return new TableRead(name, table, columns, filter, keyColumn, parts, rows);
     }
 
     /** The same read of these columns only. */
     public TableRead columns(String... columns) {
-        return new TableRead(name, table, List.of(columns), filter, keyColumn, parts);
+        return new TableRead(name, table, List.of(columns), filter, keyColumn, parts, rows);
     }
 
     /** The same read of the rows that meet {@code condition}. */
     public TableRead filter(String condition) {
-        return new TableRead(name, table, columns, condition, keyColumn, parts);
+        return new TableRead(name, table, columns, condition, keyColumn, parts, rows);
     }
 
     /** The same read, cut by ranges of {@code column} where the database has no storage ranges. */
     public TableRead keyColumn(String column) {
-        return new TableRead(name, table, columns, filter, column, parts);
+        return new TableRead(name, table, columns, filter, column, parts, rows);
     }
 
     /** The same read in {@code parts} parts. */
     public TableRead parts(int parts) {
-        return new TableRead(name, table, columns, filter, keyColumn, parts);
+        return new TableRead(name, table, columns, filter, keyColumn, parts, rows);
+    }
+
+    /** The same read of a table that holds about {@code rows} rows. */
+    public TableRead rows(long rows) {
+        return new TableRead(name, table, columns, filter, keyColumn, parts, rows);
     }
 }
