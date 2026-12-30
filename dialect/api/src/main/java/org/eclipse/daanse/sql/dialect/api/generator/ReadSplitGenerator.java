@@ -34,9 +34,11 @@ public interface ReadSplitGenerator {
      * table without storage of its own (a view, a foreign table) gives no row.
      *
      * @param table the table as the database stores its name
+     * @param rows  the rows the table holds by its statistics, 0 or less when unknown; a database that cuts by a
+     *              sample of rows takes as many as the parts need
      * @return the queries, the best first; empty when the database reads no such ranges
      */
-    default List<String> rangesQueries(TableReference table, int parts) {
+    default List<String> rangesQueries(TableReference table, int parts, long rows) {
         return List.of();
     }
 

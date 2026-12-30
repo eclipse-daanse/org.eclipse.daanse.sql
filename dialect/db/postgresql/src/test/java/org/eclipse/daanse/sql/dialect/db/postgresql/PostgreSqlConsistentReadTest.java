@@ -37,7 +37,7 @@ class PostgreSqlConsistentReadTest {
     @Test
     void pageBoundsComeOnlyFromTablesWithPagesOfTheirOwn() {
         TableReference table = new TableReference(Optional.of(new SchemaReference("shop")), "Sales");
-        List<String> ways = dialect.readSplitGenerator().rangesQueries(table, 8);
+        List<String> ways = dialect.readSplitGenerator().rangesQueries(table, 8, 0);
 
         assertThat(ways).hasSize(1);
         assertThat(ways.get(0)).contains("to_regclass('\"shop\".\"Sales\"')", "c.relkind IN ('r', 'm')",

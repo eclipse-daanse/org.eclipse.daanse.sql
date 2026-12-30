@@ -21,6 +21,8 @@
  */
 package org.eclipse.daanse.sql.dialect.db.oracle;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.JDBCType;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -220,16 +222,31 @@ public class OracleDialect extends AbstractJdbcDialect {
      * {@code DBA_EXTENTS}, which a reading user does not see. The table is named as the dictionary stores it
      * (unquoted names in upper case).
      */
+    /** Sampled rows a part needs for even ranges: sorting the sample is the dear step, not reading it. */
+    static final int SAMPLE_ROWS_PER_PART = 1000;
+
+    /**
+     * The percent of rows to sample for {@code parts} ranges of a table of {@code rows} rows: about
+     * {@value #SAMPLE_ROWS_PER_PART} rows a part, from 0.001 to 10; 1 when the rows are unknown.
+     */
+    static String samplePercent(int parts, long rows) {
+        double percent = rows <= 0 ? 1 : 100.0 * parts * SAMPLE_ROWS_PER_PART / rows;
+        percent = Math.min(10, Math.max(0.001, percent));
+        return BigDecimal.valueOf(percent).setScale(3, RoundingMode.UP).stripTrailingZeros()
+                .toPlainString();
+    }
+
     @Override
     public ReadSplitGenerator readSplitGenerator() {
         return new ReadSplitGenerator() {
 
             @Override
-            public List<String> rangesQueries(TableReference table, int parts) {
+            public List<String> rangesQueries(TableReference table, int parts,
+                    long rows) {
                 int n = Math.max(1, parts);
                 return List.of("SELECT ROWIDTOCHAR(MIN(rid)) FROM (SELECT rid, NTILE(" + n
                         + ") OVER (ORDER BY rid) grp FROM (SELECT ROWID rid FROM " + qualified(table)
-                        + " SAMPLE (1))) GROUP BY grp HAVING grp > 1 ORDER BY grp");
+                        + " SAMPLE (" + samplePercent(n, rows) + "))) GROUP BY grp HAVING grp > 1 ORDER BY grp");
             }
 
             @Override

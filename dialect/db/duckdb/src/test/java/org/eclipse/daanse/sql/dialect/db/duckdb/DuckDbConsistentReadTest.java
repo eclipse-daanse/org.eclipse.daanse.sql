@@ -28,7 +28,7 @@ class DuckDbConsistentReadTest {
 
     @Test
     void noStorageRanges() {
-        assertThat(dialect.readSplitGenerator().rangesQueries(new TableReference("sales"), 8)).isEmpty();
+        assertThat(dialect.readSplitGenerator().rangesQueries(new TableReference("sales"), 8, 0)).isEmpty();
     }
 
     @Test
