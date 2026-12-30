@@ -266,7 +266,7 @@ public final class ParallelExtract {
             splits.prepareRead(s, part.sql());
             try (ResultSet rs = s.executeQuery(part.sql())) {
                 Columns columns = Columns.of(rs.getMetaData());
-                ColumnReader[] readers = ColumnReader.of(columns);
+                ColumnReader[] readers = ColumnReader.of(columns, splits.longOverflowThrows());
                 BatchSink sink = sinks.open(part.source(), part.index(), columns);
                 try {
                     ColumnBatch batch = new ColumnBatch(columns, options.batchSize());

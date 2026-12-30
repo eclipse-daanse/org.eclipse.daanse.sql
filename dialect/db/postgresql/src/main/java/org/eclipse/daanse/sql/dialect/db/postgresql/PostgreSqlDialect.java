@@ -309,6 +309,11 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
              * another driver reads as before.
              */
             @Override
+            public boolean longOverflowThrows() {
+                return true;
+            }
+
+            @Override
             public void prepareRead(Statement statement, String sql) throws SQLException {
                 try (PreparedStatement described = statement.getConnection().prepareStatement(sql)) {
                     ResultSetMetaData md = described.getMetaData();
