@@ -13,6 +13,7 @@
 */
 package org.eclipse.daanse.sql.jdbc.extract.common;
 
+import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -31,17 +32,27 @@ import java.time.ZoneOffset;
  */
 final class ColumnReader {
 
+    /** The most digits a whole number has that every {@code long} holds. */
+    static final int LONG_DIGITS = 18;
+
     private final ColumnKind kind;
+    private final boolean wholeLong;
     private boolean typed = true;
 
-    ColumnReader(ColumnKind kind) {
-        this.kind = kind;
+    /**
+     * A decimal column without a fraction and with at most {@value #LONG_DIGITS} digits is read as a {@code long}: a
+     * driver decodes it far cheaper than into a {@link java.math.BigDecimal} of its own.
+     */
+    ColumnReader(Column column) {
+        this.kind = column.kind();
+        this.wholeLong = column.kind() == ColumnKind.DECIMAL && column.scale() == 0 && column.precision() >= 1
+                && column.precision() <= LONG_DIGITS;
     }
 
     static ColumnReader[] of(Columns columns) {
         ColumnReader[] readers = new ColumnReader[columns.size()];
         for (int c = 0; c < readers.length; c++) {
-            readers[c] = new ColumnReader(columns.get(c).kind());
+            readers[c] = new ColumnReader(columns.get(c));
         }
         return readers;
     }
@@ -89,7 +100,14 @@ final class ColumnReader {
                     batch.setBoolean(column, row, v);
                 }
             }
-            case DECIMAL -> batch.setObject(column, row, rs.getBigDecimal(index));
+            case DECIMAL -> {
+                if (wholeLong) {
+                    long v = rs.getLong(index);
+                    batch.setObject(column, row, rs.wasNull() ? null : BigDecimal.valueOf(v));
+                } else {
+                    batch.setObject(column, row, rs.getBigDecimal(index));
+                }
+            }
             case DATE -> batch.setObject(column, row, date(rs, index));
             case TIME -> batch.setObject(column, row, time(rs, index));
             case TIMESTAMP -> batch.setObject(column, row, timestamp(rs, index));
