@@ -206,16 +206,12 @@ public final class ConsistentRead implements AutoCloseable {
                 if (generator.firstJoins()) {
                     execute(first, generator.join(moment));
                 }
-                for (int i = 1; i < options.parallelism(); i++) {
-                    connections.add(joined(dataSource, generator, moment));
-                }
+                joinAll(dataSource, generator, moment, options.parallelism() - 1, connections);
             } else if (sharing == Sharing.STATEMENTS) {
                 if (moment == null) {
                     throw new SQLException("the dialect names the moment in its statements but names none");
                 }
-                for (int i = 1; i < options.parallelism(); i++) {
-                    connections.add(joined(dataSource, generator, moment));
-                }
+                joinAll(dataSource, generator, moment, options.parallelism() - 1, connections);
             }
             return new ConsistentRead(generator, sharing, true, moment, connections, options);
         } catch (SQLException | RuntimeException e) {
@@ -552,6 +548,46 @@ public final class ConsistentRead implements AutoCloseable {
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Opens {@code count} further connections on the moment at once and adds them to {@code connections}: a database
+     * logs a connection on in tens of milliseconds, which one after the other add up before the first row. Where one
+     * fails, those that opened are added too, so that the caller ends them all, and the first failure is thrown.
+     */
+    private static void joinAll(DataSource dataSource, ConsistentReadGenerator generator, String moment, int count,
+            List<Connection> connections) throws SQLException {
+        if (count <= 0) {
+            return;
+        }
+        List<Future<Connection>> opening = new ArrayList<>(count);
+        try (ExecutorService openers = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < count; i++) {
+                opening.add(openers.submit(() -> joined(dataSource, generator, moment)));
+            }
+        }
+        SQLException failure = null;
+        for (Future<Connection> f : opening) {
+            try {
+                connections.add(f.get());
+            } catch (ExecutionException e) {
+                SQLException cause = e.getCause() instanceof SQLException sql ? sql
+                        : new SQLException("a connection did not join the moment", e.getCause());
+                if (failure == null) {
+                    failure = cause;
+                } else {
+                    failure.addSuppressed(cause);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                if (failure == null) {
+                    failure = new SQLException("interrupted while the connections joined the moment", e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
