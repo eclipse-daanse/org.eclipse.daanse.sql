@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -169,15 +170,19 @@ class ParallelExtractFailurePostgreSqlTest {
         }
     }
 
-    /** The server ends every connection of the read in the middle of a part: the run returns all as failed. */
+    /**
+     * The server ends every connection of the read in the middle of a part of the sales: the run returns, the parts
+     * read then fail, and the parts left waiting fail as having no connection left.
+     */
     @Test
     void aLostConnectionFailsItsReadsAndTheRunReturns() throws Exception {
         ConsistentRead read = ConsistentRead.open(ds, dialect.consistentReadGenerator(), Options.parallel(2));
         try (Connection admin = ds.getConnection(); Statement a = admin.createStatement()) {
             CountDownLatch once = new CountDownLatch(1);
-            List<Report> reports = ParallelExtract.run(read, dialect, List.of(TableRead.of(SALES), TableRead.of(STORES)),
+            List<Report> reports = ParallelExtract.run(read, dialect,
+                    List.of(TableRead.of(SALES).parts(4), TableRead.of(STORES)),
                     ParallelExtract.Options.parts(2).withFetchSize(1_000).withBatchSize(1_000), (source, part, columns) -> batch -> {
-                        if (once.getCount() > 0) {
+                        if (source.equals(SALES.name()) && once.getCount() > 0) {
                             once.countDown();
                             synchronized (a) {
                                 a.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
@@ -187,7 +192,14 @@ class ParallelExtractFailurePostgreSqlTest {
                     });
 
             assertThat(reports.get(0).succeeded()).isFalse();
-            assertThat(reports.get(1).succeeded()).as("no connection is left for it").isFalse();
+            Throwable failure = reports.get(0).failure();
+            List<String> messages = new ArrayList<>();
+            messages.add(String.valueOf(failure.getMessage()));
+            for (Throwable t : failure.getSuppressed()) {
+                messages.add(String.valueOf(t.getMessage()));
+            }
+            assertThat(messages).as("the parts left waiting have no connection left")
+                    .anyMatch(m -> m.contains("no connection was left"));
         }
         catchThrowable(read::close);
         assertThat(readerThreads()).isZero();

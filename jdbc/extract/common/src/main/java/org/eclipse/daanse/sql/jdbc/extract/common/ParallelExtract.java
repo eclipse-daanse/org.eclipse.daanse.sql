@@ -118,62 +118,64 @@ public final class ParallelExtract {
     private ParallelExtract() {
     }
 
-    /**
-     * Reads every source on the moment of {@code read} and gives a report per source, in the given order. Where
-     * the statements of the read name the moment, the sources are first put on it ({@link #placeOnTheMoment}); a
-     * read that changes to one connection reads every source whole.
-     *
-     * @param dialect the dialect of the database: its storage ranges and its quoting
-     * @throws SQLException when the read changes to one connection and its first connection is lost
+        /**
+     * Reads {@code sources} on the moment of {@code read} into {@code sinks} and reports each source in the order
+     * given. Planning and reading share the connections: a table that needs its ranges or key bounds is planned as
+     * one read, and its parts join the queue as soon as its plan is known, so the other sources are read meanwhile.
+     * With {@link Options#interleave()} every source is planned first, as the parts are then taken in turn.
      */
     public static List<Report> run(ConsistentRead read, Dialect dialect, List<? extends Source> sources,
             Options options, Sinks sinks) throws InterruptedException, SQLException {
         boolean oneConnection = placeOnTheMoment(read, dialect, sources).isPresent();
-        List<Plan> plans = plan(read, dialect, sources, oneConnection ? Options.parts(1)
-                .withFetchSize(options.fetchSize()).withBatchSize(options.batchSize()) : options);
-        List<Part> parts = new ArrayList<>();
-        for (Plan p : plans) {
-            for (int i = 0; i < p.sqls.size(); i++) {
-                parts.add(new Part(p.source.name(), i, p.sqls.get(i)));
-            }
+        Options planOptions = oneConnection ? Options.parts(1).withFetchSize(options.fetchSize())
+                .withBatchSize(options.batchSize()) : options;
+        List<Plan> plans = new ArrayList<>();
+        for (Source source : sources) {
+            plans.add(prepare(read, dialect, source, planOptions));
         }
-        List<Integer> order = new ArrayList<>();
+        ConsistentRead.Reads<Long> work = new ConsistentRead.Reads<>();
         if (options.interleave()) {
+            planAll(read, dialect, plans, planOptions);
             for (int round = 0, added = -1; added != 0; round++) {
                 added = 0;
-                int first = 0;
                 for (Plan p : plans) {
                     if (round < p.sqls.size()) {
-                        order.add(first + round);
+                        addPart(work, read, dialect, p, round, options, sinks);
                         added++;
                     }
-                    first += p.sqls.size();
                 }
             }
         } else {
-            for (int i = 0; i < parts.size(); i++) {
-                order.add(i);
+            // a source's plan and parts rank by its place: the parts of an earlier source are taken first once known
+            for (int rank = 0; rank < plans.size(); rank++) {
+                Plan p = plans.get(rank);
+                p.rank = rank;
+                if (p.size == null) {
+                    addParts(work, read, dialect, p, options, sinks);
+                    continue;
+                }
+                Object[] found = new Object[1];
+                work.add(new Read<>(p.source.name() + "#plan", c -> {
+                    found[0] = p.size.reader().read(c);
+                    return 0L;
+                }), rank, o -> {
+                    settle(read, dialect, p, new Outcome<>(o.name(), found[0], o.failure(), o.time()), planOptions);
+                    addParts(work, read, dialect, p, options, sinks);
+                });
             }
         }
-        List<Read<Long>> reads = new ArrayList<>();
-        for (int i : order) {
-            Part part = parts.get(i);
-            reads.add(new Read<>(part.source() + "#" + part.index(),
-                    c -> readPart(read, c, dialect.readSplitGenerator(), part, options, sinks)));
-        }
-        List<Outcome<Long>> ran = read.run(reads);
-        List<Outcome<Long>> outcomes = new ArrayList<>(Collections.nCopies(parts.size(), null));
-        for (int k = 0; k < order.size(); k++) {
-            outcomes.set(order.get(k), ran.get(k));
-        }
+        List<Outcome<Long>> ran = read.run(work);
         List<Report> reports = new ArrayList<>();
-        int at = 0;
         for (Plan p : plans) {
             long rows = 0;
             Duration longest = Duration.ZERO;
             Throwable failure = p.failure;
-            for (int i = 0; i < p.sqls.size(); i++, at++) {
-                Outcome<Long> o = outcomes.get(at);
+            List<Integer> indexes;
+            synchronized (p.parts) {
+                indexes = new ArrayList<>(p.parts);
+            }
+            for (int at : indexes) {
+                Outcome<Long> o = ran.get(at);
                 if (o.succeeded()) {
                     rows += o.value();
                 } else if (failure == null) {
@@ -188,6 +190,21 @@ public final class ParallelExtract {
             reports.add(new Report(p.source.name(), p.split, p.sqls.size(), rows, longest, failure));
         }
         return reports;
+    }
+
+    /** Adds the parts of {@code p} to {@code work}, in their order. */
+    private static void addParts(ConsistentRead.Reads<Long> work, ConsistentRead read, Dialect dialect, Plan p,
+            Options options, Sinks sinks) {
+        for (int i = 0; i < p.sqls.size(); i++) {
+            addPart(work, read, dialect, p, i, options, sinks);
+        }
+    }
+
+    private static void addPart(ConsistentRead.Reads<Long> work, ConsistentRead read, Dialect dialect, Plan p, int i,
+            Options options, Sinks sinks) {
+        Part part = new Part(p.source.name(), i, p.sqls.get(i));
+        p.parts.add(work.add(new Read<>(part.source() + "#" + part.index(),
+                c -> readPart(read, c, dialect.readSplitGenerator(), part, options, sinks)), p.rank, null));
     }
 
     /**
@@ -306,9 +323,15 @@ public final class ParallelExtract {
 
     private static final class Plan {
         final Source source;
-        Split split = Split.WHOLE;
-        List<String> sqls;
-        Throwable failure;
+        volatile Split split = Split.WHOLE;
+        volatile List<String> sqls;
+        volatile Throwable failure;
+        /** The read that finds the bounds to cut by, or {@code null} where nothing needs reading. */
+        Read<Object> size;
+        /** The rank of its reads: its place among the sources. */
+        int rank;
+        /** Where the outcomes of the parts stand among the reads of the run. */
+        final List<Integer> parts = Collections.synchronizedList(new ArrayList<>());
 
         Plan(Source source, String whole) {
             this.source = source;
@@ -319,76 +342,82 @@ public final class ParallelExtract {
     /** The alias every statement of a table gives it; a filter may name the table by it. */
     static final String ALIAS = "t";
 
-    /** How each source is cut; the bounds are read on the moment, all tables at once. */
-    private static List<Plan> plan(ConsistentRead read, Dialect dialect, List<? extends Source> sources,
-            Options options) throws InterruptedException {
+    /**
+     * How {@code source} is cut where nothing needs reading: a statement and a table of one part whole; a table to cut
+     * gets the read that finds its bounds ({@link Plan#size}), to be settled by {@link #settle}.
+     */
+    private static Plan prepare(ConsistentRead read, Dialect dialect, Source source, Options options) {
+        if (source instanceof StatementRead s) {
+            return new Plan(s, s.sql());
+        }
         ReadSplitGenerator splits = dialect.readSplitGenerator();
-        List<Plan> plans = new ArrayList<>();
-        List<Read<Object>> sizes = new ArrayList<>();
+        TableRead t = (TableRead) source;
+        Plan p = new Plan(t, select(read, dialect, t, null));
+        int wanted = t.parts() > 0 ? t.parts() : options.parts();
+        if (wanted < 2) {
+            return p;
+        }
+        List<String> ranges = splits.rangesQueries(t.table(), wanted, t.rows());
+        String keyBounds = t.keyColumn() == null ? null
+                : "SELECT MIN(" + key(dialect, t) + "), MAX(" + key(dialect, t) + ") FROM " + from(read, dialect, t)
+                        + where(t.filter(), null);
+        if (!ranges.isEmpty()) {
+            p.split = Split.RANGES;
+            // a table without storage of its own gives no bounds; then its key, if it names one, cuts it
+            p.size = new Read<>(t.name(), c -> {
+                List<String> bounds = bounds(read, c, ranges);
+                return bounds.isEmpty() && keyBounds != null ? numbers(read, c, keyBounds) : bounds;
+            });
+        } else if (keyBounds != null) {
+            p.split = Split.KEY;
+            p.size = new Read<>(t.name(), c -> numbers(read, c, keyBounds));
+        }
+        return p;
+    }
+
+    /** Plans every source that needs it, all tables at once, before anything is read. */
+    private static void planAll(ConsistentRead read, Dialect dialect, List<Plan> plans, Options options)
+            throws InterruptedException {
         List<Plan> sized = new ArrayList<>();
-        for (Source source : sources) {
-            if (source instanceof StatementRead s) {
-                plans.add(new Plan(s, s.sql()));
-                continue;
+        List<Read<Object>> sizes = new ArrayList<>();
+        for (Plan p : plans) {
+            if (p.size != null) {
+                sized.add(p);
+                sizes.add(p.size);
             }
-            TableRead t = (TableRead) source;
-            Plan p = new Plan(t, select(read, dialect, t, null));
-            plans.add(p);
-            int wanted = t.parts() > 0 ? t.parts() : options.parts();
-            if (wanted < 2) {
-                continue;
-            }
-            List<String> ranges = splits.rangesQueries(t.table(), wanted, t.rows());
-            String keyBounds = t.keyColumn() == null ? null
-                    : "SELECT MIN(" + key(dialect, t) + "), MAX(" + key(dialect, t) + ") FROM " + from(read, dialect, t)
-                            + where(t.filter(), null);
-            Read<Object> size;
-            if (!ranges.isEmpty()) {
-                p.split = Split.RANGES;
-                // a table without storage of its own gives no bounds; then its key, if it names one, cuts it
-                size = new Read<>(t.name(), c -> {
-                    List<String> bounds = bounds(read, c, ranges);
-                    return bounds.isEmpty() && keyBounds != null ? numbers(read, c, keyBounds) : bounds;
-                });
-            } else if (keyBounds != null) {
-                p.split = Split.KEY;
-                size = new Read<>(t.name(), c -> numbers(read, c, keyBounds));
-            } else {
-                continue;
-            }
-            sized.add(p);
-            sizes.add(size);
         }
         List<Outcome<Object>> found = read.run(sizes);
         for (int i = 0; i < sized.size(); i++) {
-            Plan p = sized.get(i);
-            TableRead t = (TableRead) p.source;
-            Outcome<Object> o = found.get(i);
-            if (!o.succeeded()) {
-                if (p.split == Split.RANGES) {
-                    // the ranges need rights on the storage that a reader may lack: the table is read whole
-                    p.split = Split.WHOLE;
-                    continue;
-                }
-                p.failure = o.failure();
-                p.sqls = List.of();
-                continue;
+            settle(read, dialect, sized.get(i), found.get(i), options);
+        }
+    }
+
+    /** Cuts {@code p} by the bounds its size read found; where they cannot be read, the table is read whole. */
+    private static void settle(ConsistentRead read, Dialect dialect, Plan p, Outcome<Object> o, Options options) {
+        TableRead t = (TableRead) p.source;
+        if (!o.succeeded()) {
+            if (p.split == Split.RANGES) {
+                // the ranges need rights on the storage that a reader may lack: the table is read whole
+                p.split = Split.WHOLE;
+                return;
             }
-            int wanted = t.parts() > 0 ? t.parts() : options.parts();
-            if (o.value() instanceof long[] keys) {
-                p.sqls = byKey(read, dialect, t, keys, wanted);
-                p.split = p.sqls.size() > 1 ? Split.KEY : Split.WHOLE;
+            p.failure = o.failure();
+            p.sqls = List.of();
+            return;
+        }
+        int wanted = t.parts() > 0 ? t.parts() : options.parts();
+        if (o.value() instanceof long[] keys) {
+            p.sqls = byKey(read, dialect, t, keys, wanted);
+            p.split = p.sqls.size() > 1 ? Split.KEY : Split.WHOLE;
+        } else {
+            @SuppressWarnings("unchecked")
+            List<String> bounds = (List<String>) o.value();
+            if (bounds.isEmpty()) {
+                p.split = Split.WHOLE;
             } else {
-                @SuppressWarnings("unchecked")
-                List<String> bounds = (List<String>) o.value();
-                if (bounds.isEmpty()) {
-                    p.split = Split.WHOLE;
-                } else {
-                    p.sqls = byRanges(read, dialect, t, splits, bounds);
-                }
+                p.sqls = byRanges(read, dialect, t, dialect.readSplitGenerator(), bounds);
             }
         }
-        return plans;
     }
 
     /** {@code SELECT <columns> FROM <table> t WHERE (<filter>) AND (<range>)}, every name quoted. */
