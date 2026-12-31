@@ -29,7 +29,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+import org.eclipse.daanse.sql.dialect.api.generator.AttachGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
 
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
@@ -108,6 +110,7 @@ public class DuckDbDialect extends AbstractJdbcDialect {
     }
 
     private volatile PaginationGenerator cachedPaginationGenerator;
+    private volatile MergeGenerator cachedMergeGenerator;
 
     /** JDBC-free constructor for SQL generation. */
     public DuckDbDialect() {
@@ -357,6 +360,90 @@ public class DuckDbDialect extends AbstractJdbcDialect {
     }
 
 
+    private static String charLiteral(char c) {
+        return c == '\'' ? "''''" : "'" + c + "'";
+    }
+
+    /**
+     * Upsert via {@code INSERT ... ON CONFLICT (keys) DO NOTHING | DO UPDATE SET c = EXCLUDED.c}
+     * — the PostgreSQL form, which DuckDB implements. It needs a PRIMARY KEY or
+     * UNIQUE constraint over the key columns.
+     */
+    @Override
+    public MergeGenerator mergeGenerator() {
+        var local = cachedMergeGenerator;
+        if (local != null) {
+            return local;
+        }
+        local = new MergeGenerator() {
+            @Override
+            public boolean supportsMerge() {
+                return true;
+            }
+
+            @Override
+            public Optional<String> upsert(UpsertSpec spec, List<String> values) {
+                MergeGenerator.requireValuesMatch(spec, values);
+                StringBuilder sb = new StringBuilder("INSERT INTO ").append(qualified(spec.target())).append(" (");
+                appendQuotedCsv(sb, spec.insertColumns());
+                sb.append(") VALUES (").append(String.join(", ", values)).append(")");
+                appendConflict(sb, spec);
+                return Optional.of(sb.toString());
+            }
+
+            @Override
+            public Optional<String> upsertSelect(UpsertSpec spec, String select) {
+                StringBuilder sb = new StringBuilder("INSERT INTO ").append(qualified(spec.target())).append(" (");
+                appendQuotedCsv(sb, spec.insertColumns());
+                sb.append(") ").append(select);
+                appendConflict(sb, spec);
+                return Optional.of(sb.toString());
+            }
+
+            private void appendConflict(StringBuilder sb, UpsertSpec spec) {
+                sb.append(" ON CONFLICT (");
+                appendQuotedCsv(sb, spec.keyColumns());
+                sb.append(") ");
+                if (spec.updateColumns().isEmpty()) {
+                    sb.append("DO NOTHING");
+                    return;
+                }
+                sb.append("DO UPDATE SET ");
+                for (int i = 0; i < spec.updateColumns().size(); i++) {
+                    if (i > 0) {
+                        sb.append(", ");
+                    }
+                    String c = quoteIdentifier(spec.updateColumns().get(i)).toString();
+                    sb.append(c).append(" = EXCLUDED.").append(c);
+                }
+            }
+        };
+        cachedMergeGenerator = local;
+        return local;
+    }
+
+    /** {@code ATTACH 'path' AS alias (READ_ONLY)} and {@code DETACH alias}. */
+    @Override
+    public AttachGenerator attachGenerator() {
+        return new AttachGenerator() {
+            @Override
+            public boolean supportsAttach() {
+                return true;
+            }
+
+            @Override
+            public Optional<String> attach(String alias, String location, boolean readOnly) {
+                return Optional.of("ATTACH '" + location.replace("'", "''") + "' AS "
+                        + quoteIdentifier(alias) + (readOnly ? " (READ_ONLY)" : ""));
+            }
+
+            @Override
+            public Optional<String> detach(String alias) {
+                return Optional.of("DETACH " + quoteIdentifier(alias));
+            }
+        };
+    }
+
     /**
      * A transaction sees the database as of its first statement; a moment cannot be handed to another connection.
      * Reads of one moment run one after the other, each on all cores.
@@ -407,6 +494,21 @@ public class DuckDbDialect extends AbstractJdbcDialect {
             @Override
             public boolean supportsBulkLoad() {
                 return true;
+            }
+
+            /**
+             * {@code read_csv(path, header=false, skip=n, delim, quote, names=[...], all_varchar=true)}:
+             * every value as VARCHAR, so the INSERT casts into the target types.
+             */
+            @Override
+            public Optional<String> delimitedFileRelation(Path csvFile,
+                    List<String> columns, char delimiter, char quote, int skipLines) {
+                String file = csvFile.toAbsolutePath().toString().replace("'", "''");
+                String names = columns.stream().map(c -> "'" + c.replace("'", "''") + "'")
+                        .collect(Collectors.joining(", "));
+                return Optional.of("read_csv('" + file + "', header=false, skip=" + skipLines
+                        + ", delim=" + charLiteral(delimiter) + ", quote=" + (quote == 0 ? "''" : charLiteral(quote))
+                        + ", names=[" + names + "], all_varchar=true)");
             }
 
             @Override
