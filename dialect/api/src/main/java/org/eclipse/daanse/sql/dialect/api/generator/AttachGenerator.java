@@ -12,6 +12,8 @@
  */
 package org.eclipse.daanse.sql.dialect.api.generator;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -37,6 +39,29 @@ public interface AttachGenerator {
     /** The statement detaching {@code alias}. */
     default Optional<String> detach(String alias) {
         return Optional.empty();
+    }
+
+    /**
+     * The name the engine gives the database at {@code location} once it is
+     * open — the catalog its own tables live in.
+     */
+    default Optional<String> catalogName(String location) {
+        return Optional.empty();
+    }
+
+    /**
+     * Statements that let two-part names ({@code schema.table}) resolve in
+     * {@code catalogs} — catalog to its schemas, searched in order — so a
+     * statement written for one database reads the attached one unchanged.
+     * Schema names must be unique across the catalogs.
+     */
+    default List<String> resolveSchemas(Map<String, List<String>> catalogs) {
+        return List.of();
+    }
+
+    /** Statements that undo {@link #resolveSchemas}. */
+    default List<String> restoreSchemas() {
+        return List.of();
     }
 
     /** Whether this dialect can attach databases. */
