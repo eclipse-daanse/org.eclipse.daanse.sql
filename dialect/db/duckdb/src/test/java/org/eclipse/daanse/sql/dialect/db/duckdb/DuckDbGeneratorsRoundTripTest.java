@@ -23,6 +23,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.daanse.sql.dialect.api.generator.MergeGenerator;
@@ -115,6 +116,40 @@ class DuckDbGeneratorsRoundTripTest {
 
         assertThat(count()).isEqualTo(2);
         assertThat(name(8)).isEqualTo("Barbara");
+    }
+
+    @Test
+    void attach_withSchemaResolution_runsAStatementWrittenForOneDatabase() throws SQLException {
+        Path source = dir.resolve("db1.duckdb");
+        try (Connection src = DriverManager.getConnection("jdbc:duckdb:" + source);
+                Statement st = src.createStatement()) {
+            st.execute("CREATE SCHEMA \"SALES\"");
+            st.execute("CREATE TABLE \"SALES\".\"PERSON\" (\"ID\" BIGINT, \"NAME\" VARCHAR)");
+            st.execute("INSERT INTO \"SALES\".\"PERSON\" VALUES (7, 'Linus')");
+        }
+        execute("CREATE SCHEMA \"DWH\"");
+        execute("CREATE TABLE \"DWH\".\"PERSON_COPY\" (\"ID\" BIGINT, \"NAME\" VARCHAR)");
+        var attach = dialect.attachGenerator();
+        String target = attach.catalogName(dir.resolve("target.duckdb").toString()).orElseThrow();
+        assertThat(target).isEqualTo("target");
+        assertThat(attach.catalogName(source.toString())).contains("db1");
+
+        execute(attach.attach("db1", source.toString(), true).orElseThrow());
+        for (String sql : attach.resolveSchemas(Map.of(target, List.of("main", "DWH"), "db1",
+                List.of("SALES")))) {
+            execute(sql);
+        }
+        execute("INSERT INTO \"DWH\".\"PERSON_COPY\" SELECT \"ID\", \"NAME\" FROM \"SALES\".\"PERSON\"");
+        for (String sql : attach.restoreSchemas()) {
+            execute(sql);
+        }
+        execute(attach.detach("db1").orElseThrow());
+
+        try (Statement st = conn.createStatement();
+                ResultSet rs = st.executeQuery("SELECT \"NAME\" FROM \"DWH\".\"PERSON_COPY\"")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString(1)).isEqualTo("Linus");
+        }
     }
 
     private void execute(String sql) throws SQLException {
