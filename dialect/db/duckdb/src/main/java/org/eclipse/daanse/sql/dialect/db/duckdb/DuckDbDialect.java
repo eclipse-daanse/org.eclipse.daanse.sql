@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.sql.JDBCType;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.regex.Matcher;
@@ -478,6 +479,32 @@ public class DuckDbDialect extends AbstractJdbcDialect {
                     quoteStringLiteral(sb, schema.name());
                 });
                 return Optional.of(sb.append(" LIMIT 1").toString());
+            }
+
+            /** File databases are named after the file, in-memory ones {@code memory}. */
+            @Override
+            public Optional<String> catalogName(String location) {
+                if (location == null || location.isBlank() || location.startsWith(":memory:")) {
+                    return Optional.of("memory");
+                }
+                String file = Path.of(location).getFileName().toString();
+                int dot = file.lastIndexOf('.');
+                return Optional.of(dot > 0 ? file.substring(0, dot) : file);
+            }
+
+            /** {@code SET search_path = 'catalog.schema,...'} — two-part names then resolve by schema. */
+            @Override
+            public List<String> resolveSchemas(Map<String, List<String>> catalogs) {
+                String path = catalogs.entrySet().stream()
+                        .flatMap(e -> e.getValue().stream().map(schema -> e.getKey() + "." + schema))
+                        .map(entry -> entry.replace("'", "''"))
+                        .collect(Collectors.joining(","));
+                return List.of("SET search_path = '" + path + "'");
+            }
+
+            @Override
+            public List<String> restoreSchemas() {
+                return List.of("RESET search_path");
             }
         };
     }
