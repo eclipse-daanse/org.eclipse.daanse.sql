@@ -25,6 +25,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.JDBCType;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +40,7 @@ import java.util.stream.Collectors;
 import org.eclipse.daanse.sql.dialect.api.DialectInitData;
 import org.eclipse.daanse.sql.dialect.api.DialectVersion;
 import org.eclipse.daanse.sql.dialect.api.IdentifierCaseFolding;
+import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CteGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.ParameterMode;
 import org.eclipse.daanse.sql.dialect.api.generator.DdlGenerator.RoutineDefinition;
@@ -56,6 +58,8 @@ import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.StatementHint;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PagingParam;
 import org.eclipse.daanse.sql.dialect.api.generator.PaginationGenerator.PreparedPaging;
+import org.eclipse.daanse.sql.dialect.api.generator.ReadSplitGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.TableStatisticsGenerator;
 import org.eclipse.daanse.sql.model.sql.NullsOrder;
 import org.eclipse.daanse.sql.model.sql.OrderedColumn;
 import org.eclipse.daanse.sql.dialect.db.common.AbstractJdbcDialect;
@@ -1147,5 +1151,67 @@ public class MySqlDialect extends AbstractJdbcDialect {
     @Override
     public boolean supportsUserAsRole() {
         return supportsRoles();
+    }
+
+    /**
+     * A moment a plain reader can hold: a transaction that takes its snapshot as it starts. Handing that snapshot to
+     * further connections needs a grant of an administrator ({@code RELOAD} for {@code FLUSH TABLES WITH READ LOCK}),
+     * so the moment stays on one connection.
+     */
+    @Override
+    public ConsistentReadGenerator consistentReadGenerator() {
+        String readOnly = dialectVersion.isUnknownOrAtLeast(5, 6) ? ", READ ONLY" : "";
+        return new ConsistentReadGenerator() {
+
+            @Override
+            public Sharing sharing() {
+                return Sharing.ONE_CONNECTION;
+            }
+
+            @Override
+            public List<String> begin() {
+                return List.of("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+                        "START TRANSACTION WITH CONSISTENT SNAPSHOT" + readOnly);
+            }
+        };
+    }
+
+    /** The estimate comes from {@code information_schema.tables}, which shows a reader the tables it may read. */
+    @Override
+    public TableStatisticsGenerator tableStatisticsGenerator() {
+        return new TableStatisticsGenerator() {
+
+            @Override
+            public Optional<String> estimateQuery(TableReference table) {
+                StringBuilder sb = new StringBuilder(
+                        "SELECT table_rows, data_length FROM information_schema.tables WHERE table_schema = ");
+                if (table.schema().isPresent()) {
+                    quoteStringLiteral(sb, table.schema().get().name());
+                } else {
+                    sb.append("DATABASE()");
+                }
+                sb.append(" AND table_name = ");
+                quoteStringLiteral(sb, table.name());
+                return Optional.of(sb.toString());
+            }
+        };
+    }
+
+    /**
+     * The MySQL driver holds a whole result in memory unless a statement asks it to stream row by row, with the fetch
+     * size {@link Integer#MIN_VALUE}; the MariaDB driver streams by the fetch size it is given.
+     */
+    @Override
+    public ReadSplitGenerator readSplitGenerator() {
+        return new ReadSplitGenerator() {
+
+            @Override
+            public void prepareRead(Statement statement, String sql) throws SQLException {
+                String driver = statement.getConnection().getMetaData().getDriverName();
+                if (driver != null && driver.startsWith("MySQL Connector")) {
+                    statement.setFetchSize(Integer.MIN_VALUE);
+                }
+            }
+        };
     }
 }
