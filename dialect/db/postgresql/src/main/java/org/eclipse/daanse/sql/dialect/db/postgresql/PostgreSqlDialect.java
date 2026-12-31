@@ -405,6 +405,22 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
                 sb.append(") ON CONFLICT (");
                 appendQuotedCsv(sb, spec.keyColumns());
                 sb.append(") ");
+                appendConflictAction(sb, spec);
+                return Optional.of(sb.toString());
+            }
+
+            @Override
+            public Optional<String> upsertSelect(UpsertSpec spec, String select) {
+                StringBuilder sb = new StringBuilder("INSERT INTO ").append(qualified(spec.target())).append(" (");
+                appendQuotedCsv(sb, spec.insertColumns());
+                sb.append(") ").append(select).append(" ON CONFLICT (");
+                appendQuotedCsv(sb, spec.keyColumns());
+                sb.append(") ");
+                appendConflictAction(sb, spec);
+                return Optional.of(sb.toString());
+            }
+
+            private void appendConflictAction(StringBuilder sb, UpsertSpec spec) {
                 if (spec.updateColumns().isEmpty()) {
                     sb.append("DO NOTHING");
                 } else {
@@ -417,7 +433,6 @@ public class PostgreSqlDialect extends AbstractJdbcDialect {
                         first = false;
                     }
                 }
-                return Optional.of(sb.toString());
             }
         };
         cachedMergeGenerator = local;

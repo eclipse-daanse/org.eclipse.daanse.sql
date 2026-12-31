@@ -102,6 +102,18 @@ class SqliteGeneratorsRoundTripTest {
     }
 
     @Test
+    void upsert_without_update_columns_ignores_conflicts() throws SQLException {
+        MergeGenerator.UpsertSpec spec = new MergeGenerator.UpsertSpec(users, List.of("id"), List.of("id", "name"),
+                List.of());
+        String sql = dialect.mergeGenerator().upsert(spec, List.of("20", "'kept'")).orElseThrow();
+        assertThat(sql).endsWith("DO NOTHING");
+        assertExecuteUpdateAffected(conn, sql, 1, "insert-or-ignore: insert path");
+        String again = dialect.mergeGenerator().upsert(spec, List.of("20", "'dropped'")).orElseThrow();
+        assertExecuteUpdateAffected(conn, again, 0, "insert-or-ignore: conflict ignored");
+        assertFirstStringEquals(conn, "SELECT name FROM \"users\" WHERE id = 20", "kept");
+    }
+
+    @Test
     void returning_clause_returns_inserted_id() throws SQLException {
         String returning = dialect.returningGenerator().returning(List.of("id")).orElseThrow();
         assertFirstIntEquals(conn, "INSERT INTO \"users\" (id, name) VALUES (99, 'returned')" + returning, 99);

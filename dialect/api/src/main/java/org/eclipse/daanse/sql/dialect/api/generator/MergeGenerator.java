@@ -45,6 +45,20 @@ public interface MergeGenerator {
     }
 
     /**
+     * Set-based upsert: {@code INSERT INTO target (insertColumns) <select>}
+     * with the dialect's conflict clause on {@code keyColumns} — ignore on
+     * conflict when {@code updateColumns} is empty, otherwise update them.
+     * The select must produce the insert columns in order.
+     *
+     * @return the statement, or empty if this dialect has no set-based form;
+     *         callers then fall back to an anti-join
+     *         ({@code WHERE NOT EXISTS}) for insert-or-ignore
+     */
+    default Optional<String> upsertSelect(UpsertSpec spec, String select) {
+        return Optional.empty();
+    }
+
+    /**
      * @param values one row of values, ordered like {@code spec.insertColumns()}
      * @throws IllegalArgumentException if {@code values} doesn't match the spec
      */

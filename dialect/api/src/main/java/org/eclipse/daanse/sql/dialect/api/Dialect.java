@@ -31,6 +31,7 @@ import java.sql.SQLException;
 
 import org.eclipse.daanse.sql.dialect.api.capability.DialectCapabilitiesProvider;
 import org.eclipse.daanse.sql.dialect.api.generator.AggregationGenerator;
+import org.eclipse.daanse.sql.dialect.api.generator.AttachGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.BulkLoadGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.CastGenerator;
 import org.eclipse.daanse.sql.dialect.api.generator.ConsistentReadGenerator;
@@ -200,6 +201,12 @@ public interface Dialect
     /** {@code RETURNING}/{@code OUTPUT} clause emission for DML. */
     default ReturningGenerator returningGenerator() {
         return new ReturningGenerator() {
+        };
+    }
+
+    /** {@code ATTACH} of a second database under an alias. */
+    default AttachGenerator attachGenerator() {
+        return new AttachGenerator() {
         };
     }
 

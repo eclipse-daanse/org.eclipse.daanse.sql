@@ -46,4 +46,19 @@ public interface BulkLoadGenerator {
     default boolean supportsBulkLoad() {
         return false;
     }
+
+    /**
+     * A relation (usable in {@code FROM}) that reads a delimited text file:
+     * every value as text, columns named {@code columns} in file order, data
+     * beginning after {@code skipLines} lines (headers included). It lets a
+     * set-based {@code INSERT ... SELECT} filter, join and convert the file's
+     * rows inside the database.
+     *
+     * @param quote the text delimiter, {@code 0} for none
+     * @return the relation, or empty when unsupported
+     */
+    default Optional<String> delimitedFileRelation(Path file, List<String> columns, char delimiter, char quote,
+            int skipLines) {
+        return Optional.empty();
+    }
 }
